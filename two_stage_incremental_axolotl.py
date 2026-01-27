@@ -81,17 +81,12 @@ if not os.path.exists(project_location):
 
 # Select mesh files
 mesh_files = sorted(glob.glob("Data/*_FinalMesh.stl"))  # This gets used a lot later
-upper_mesh_files = sorted(glob.glob("Data/*_FinalMesh_top.stl"))    # This is just for alignment
 mesh_list = []
-upper_mesh_list = []
 
-for mesh_filename, upper_mesh_filename in zip(mesh_files, upper_mesh_files):
+for mesh_filename in mesh_files:
     # Get mesh
     mesh = sw.Mesh(mesh_filename)
     mesh_list.append(mesh)
-
-    upper_mesh = sw.Mesh(upper_mesh_filename)
-    upper_mesh_list.append(mesh)
 
 print("Finding reference mesh...")
 ref_index = sw.find_reference_mesh_index(upper_mesh_list)
