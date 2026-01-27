@@ -1,0 +1,59 @@
+{
+  "base_shapes": [
+    "Cartilage_Stage_47_Sox9_FinalMesh",
+    "AER_Stage_46_Fgf8_FinalMesh",
+    "Cartilage_Stage_46_Sox9_FinalMesh",
+    "Cartilage_Stage_45.5_Sox9_FinalMesh"
+  ],
+  "extend_shapes": {
+    "batch_0": [
+      "AER_Stage_44_Fgf8_FinalMesh",
+      "Cartilage_Stage_44_Sox9_FinalMesh",
+      "Cartilage_Stage_45_Sox9_FinalMesh",
+      "Cartilage2_Stage_44_Sox9_FinalMesh",
+      "Cartilage2_Stage_45_Sox9_FinalMesh"
+    ]
+  },
+  "base_optimize_params": {
+    "ending_regularization": 2500,
+    "geodesic_cache_multiplier": 0,
+    "initial_relative_weighting": 0.001,
+    "iterations_per_split": 5000,
+    "multiscale": false,
+    "multiscale_particles": 32,
+    "narrow_band": 4,
+    "normals_strength": 10,
+    "number_of_particles": 256,
+    "optimization_iterations": 2500,
+    "procrustes": false,
+    "procrustes_interval": 10,
+    "procrustes_rotation_translation": true,
+    "procrustes_scaling": false,
+    "relative_weighting": 0.5,
+    "starting_regularization": 25000,
+    "use_geodesic_distance": false,
+    "use_landmarks": false,
+    "use_normals": 0
+  },
+  "extend_optimize_params": {
+    "ending_regularization": 3500,
+    "geodesic_cache_multiplier": 0,
+    "initial_relative_weighting": 0.001,
+    "iterations_per_split": 1,
+    "multiscale": false,
+    "multiscale_particles": 32,
+    "narrow_band": 4,
+    "normals_strength": 10,
+    "number_of_particles": 256,
+    "optimization_iterations": 2500,
+    "procrustes": false,
+    "procrustes_interval": 10,
+    "procrustes_rotation_translation": true,
+    "procrustes_scaling": false,
+    "relative_weighting": 10,
+    "starting_regularization": 35000,
+    "use_geodesic_distance": false,
+    "use_landmarks": true,
+    "use_normals": 0
+  }
+}
