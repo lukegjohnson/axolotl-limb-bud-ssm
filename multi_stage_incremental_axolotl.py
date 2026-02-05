@@ -10,7 +10,7 @@ import json
 import re
 
 import DeepSSMUtils.run_utils as run_utils
-from utils import find_mean_shape, find_mean_shape_world, extract_rotation_around_z
+from utils import find_mean_shape, find_mean_shape_world, extract_rotation_around_z, compute_median_shape, find_closest_shape
 
 print("\nStep 0. Groom meshes w/ alignment around Z axis")
 """
@@ -35,35 +35,6 @@ with open("multi_stage_incremental_axolotl_params.json") as json_file:
 
 # Select mesh files
 mesh_files = sorted(glob.glob(input_directory + "*_FinalMesh.stl"))  # This gets used a lot later
-mesh_list = []
-
-for mesh_filename in mesh_files:
-    # Get mesh
-    mesh = sw.Mesh(mesh_filename)
-    mesh_list.append(mesh)
-
-print("Finding reference mesh...")
-ref_index = sw.find_reference_mesh_index(mesh_list)
-
-ref_name = re.split(r'[\\/]', mesh_files[ref_index])[-1].replace("_FinalMesh.stl", "")
-# Make a copy of the reference mesh
-ref_mesh = mesh_list[ref_index]
-ref_mesh.copy().write(output_directory + 'reference_' + ref_name + '.vtk')
-ref_mesh.copy().write(output_directory + 'reference_' + ref_name + '.stl')
-
-# create transforms
-transforms = [] 
-for mesh in mesh_list:
-    # compute rigid transformation
-    transform = mesh.createTransform(ref_mesh, sw.Mesh.AlignmentType.Rigid, 100)
-
-    # Extract rotation around z-axis from alignment transform
-    alignment_transform = run_utils.convert_transform_to_numpy(transform)
-
-    final_transform = extract_rotation_around_z(alignment_transform)
-
-    # apply transform
-    transforms.append(final_transform)
     
 number_domains = 1
 
@@ -90,11 +61,6 @@ base_mesh_files = [file_name for file_name in mesh_files for shape_id
 # Add base_ids to all ids list
 all_shape_ids.extend(base_shape_ids)
 
-base_mesh_transforms = []
-for i in range(len(mesh_files)):
-    if mesh_files[i] in base_mesh_files:
-        base_mesh_transforms.append(transforms[i])
-
 extend_mesh_files = []
 extend_mesh_transforms = []
     
@@ -106,10 +72,49 @@ for i in range(len(extend_shape_ids)):
     # Add extend ids to all ids list
     all_shape_ids.extend(extend_shape_ids["batch_" + str(i)])
 
+# Create mesh list based on ordered shape_ids
+mesh_list = [] 
+all_mesh_files = [file_name for file_name in mesh_files for shape_id
+                    in all_shape_ids if shape_id in file_name]
+
+for mesh_filename in all_mesh_files:
+    # Get mesh
+    mesh = sw.Mesh(mesh_filename)
+    mesh_list.append(mesh)
+
+print("Finding reference mesh...")
+ref_index = sw.find_reference_mesh_index(mesh_list)
+
+ref_name = re.split(r'[\\/]', all_mesh_files[ref_index])[-1].replace("_FinalMesh.stl", "")
+# Make a copy of the reference mesh
+ref_mesh = mesh_list[ref_index]
+ref_mesh.copy().write(output_directory + 'reference_' + ref_name + '.vtk')
+ref_mesh.copy().write(output_directory + 'reference_' + ref_name + '.stl')
+
+# create transforms
+transforms = [] 
+for mesh in mesh_list:
+    # compute rigid transformation
+    transform = mesh.createTransform(ref_mesh, sw.Mesh.AlignmentType.Rigid, 100)
+
+    # Extract rotation around z-axis from alignment transform
+    alignment_transform = run_utils.convert_transform_to_numpy(transform)
+
+    final_transform = extract_rotation_around_z(alignment_transform)
+
+    # apply transform
+    transforms.append(final_transform)
+
+# Sort transforms into batches
+base_mesh_transforms = []
+for i in range(len(all_mesh_files)):
+    if all_mesh_files[i] in base_mesh_files:
+        base_mesh_transforms.append(transforms[i])
+
 for i in range(len(extend_shape_ids)):
     extend_mesh_transforms.append([])
-    for j in range(len(mesh_files)):
-        if mesh_files[j] in extend_mesh_files[i]:
+    for j in range(len(all_mesh_files)):
+        if all_mesh_files[j] in extend_mesh_files[i]:
             extend_mesh_transforms[i].append(transforms[j])
 
 shape_model_dir = output_directory + 'BASE_particles/'
@@ -303,32 +308,68 @@ if not os.path.exists(status_directory + '/save_done.txt'):
     # Find particles for reference shape
     # TODO for now using ref shape identified earlier but should change to closest
     # shape to mean.
-    local_particle_files = sorted(glob.glob(shape_model_dir + '*local.particles'))
-    world_particle_files = sorted(glob.glob(shape_model_dir+ '*world.particles'))
+    #local_particle_files = sorted(glob.glob(shape_model_dir + '*local.particles'))
+    local_particle_files = [file_name for file_name in glob.glob(shape_model_dir + '*local.particles')
+        for shape_id in all_shape_ids if shape_id in file_name]
+
+    #world_particle_files = sorted(glob.glob(shape_model_dir+ '*world.particles'))
+    world_particle_files = [file_name for file_name in glob.glob(shape_model_dir + '*world.particles')
+        for shape_id in all_shape_ids if shape_id in file_name]
+
     world_meanshape_file = shape_model_dir + "world_mean_shape.particles"
     #meanshape_file = output_directory + "meanshape_particles_studio.particles"
 
-    # reference_particle_file = [file_name for file_name in particle_files 
-    #     if all_shape_ids[ref_index] in file_name]
-    reference_particle_file = [file_name for file_name in particle_files 
-        if "Meis_Hox_Stage_45_" in file_name]
-    reference_mesh_file = [mesh_filename for mesh_filename in mesh_files
-        if "Meis_Hox_Stage_45_" in mesh_filename]
-    ref_mesh = sw.Mesh(reference_mesh_file[0])
+    # median_index = compute_median_shape(world_particle_files)
 
-    reference_particles = np.loadtxt(reference_particle_file[0])
-    meanshape_particles = np.loadtxt(meanshape_file)
+    # median_name = re.split(r'[\\/]', all_mesh_files[median_index])[-1].replace("_FinalMesh.stl", "")
+
+    # print("Found median shape: " + median_name)
+
+    # # Make a copy of the reference mesh
+    # median_mesh = mesh_list[median_index]
+    # median_mesh.copy().write(output_directory + 'median_' + median_name + '.vtk')
+    # median_mesh.copy().write(output_directory + 'median_' + median_name + '.stl')
+
+    # median_particle_file = local_particle_files[median_index]
+
+    # median_particles = np.loadtxt(median_particle_file)
+    # meanshape_particles = np.loadtxt(world_meanshape_file)
+
+    # # Create mesh warper object
+    # warper = sw.MeshWarper()
+
+    # # Load reference mesh and reference particle set
+    # warper.generateWarp(median_mesh, median_particles)
+
+    # mean_mesh = warper.buildMesh(meanshape_particles)
+    # mean_mesh.copy().write(output_directory + 'FINAL_meanshape_test.vtk')
+    # mean_mesh.copy().write(output_directory + 'FINAL_meanshape_test.stl')
+
+    closest_index = find_closest_shape(world_meanshape_file, world_particle_files)
+
+    closest_name = re.split(r'[\\/]', all_mesh_files[closest_index])[-1].replace("_FinalMesh.stl", "")
+
+    print("Found closest shape: " + closest_name)
+
+    # Make a copy of the reference mesh
+    closest_mesh = mesh_list[closest_index]
+    closest_mesh.copy().write(output_directory + 'closest_' + closest_name + '.vtk')
+    closest_mesh.copy().write(output_directory + 'closest_' + closest_name + '.stl')
+
+    closest_particle_file = local_particle_files[closest_index]
+
+    closest_particles = np.loadtxt(closest_particle_file)
+    meanshape_particles = np.loadtxt(world_meanshape_file)
 
     # Create mesh warper object
     warper = sw.MeshWarper()
 
     # Load reference mesh and reference particle set
-    warper.generateWarp(ref_mesh, reference_particles)
+    warper.generateWarp(closest_mesh, closest_particles)
 
     mean_mesh = warper.buildMesh(meanshape_particles)
     mean_mesh.copy().write(output_directory + 'FINAL_meanshape_test.vtk')
     mean_mesh.copy().write(output_directory + 'FINAL_meanshape_test.stl')
-    
 
     # Create completion marker file
     open(status_directory + "/save_done.txt", 'w').close()

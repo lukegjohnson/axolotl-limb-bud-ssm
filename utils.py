@@ -47,7 +47,7 @@ def find_mean_shape_world(shapeModelDir, ids, outputDir=None):
         else:
             meanShape += np.loadtxt(selectFiles[i])
     meanShape = meanShape / len(selectFiles)
-    nmMS = outputDir + 'meanshape_world.particles'
+    nmMS = outputDir + 'world_mean_shape.particles'
     np.savetxt(nmMS, meanShape)
 
 def extract_rotation_around_z(T):
@@ -169,3 +169,79 @@ def compute_median_shape(particles_files):
     print(f"Average distance: {avg_distances[median_index]:.2f}")
     
     return median_index
+
+def find_closest_shape(test_particles_file, particles_files):
+    """
+    Find the closest shape in particles_files to the test_particles_file 
+    by computing L1-norm distances to all shapes.
+    
+    Parameters:
+    - test_particles_file (string): path to PARTICLES file
+    - particles_files (list): List of PARTICLES file paths
+    
+    Returns:
+    - int: Index of the file in particles_files with smallest average L1-norm distance (median shape)
+    
+    Raises:
+    - ValueError: If list is empty or contains invalid files
+    - FileNotFoundError: If any file doesn't exist
+    """
+    
+    if not particles_files:
+        raise ValueError("Empty list of particle files provided")
+    
+    if len(particles_files) == 1:
+        return 0
+    
+    n_files = len(particles_files)
+    distances = []
+
+    if not os.path.exists(test_particles_file):
+        raise FileNotFoundError(f"File not found: {test_particles_file}")
+
+    
+    test_data = np.loadtxt(test_particles_file)
+    reference_shape = test_data.shape
+    
+    print(f"Computing closest shape from {n_files} files...")
+    
+    # Load all particle data once for efficiency
+    particle_data = []
+    reference_shape = None
+    
+    for i, file_path in enumerate(particles_files):
+        if not os.path.exists(file_path):
+            raise FileNotFoundError(f"File not found: {file_path}")
+        
+        try:
+            data = np.loadtxt(file_path)
+            particle_data.append(data)
+            
+            # Validate shape consistency
+            if reference_shape is None:
+                reference_shape = data.shape
+            elif data.shape != reference_shape:
+                raise ValueError(f"File {file_path} has shape {data.shape}, expected {reference_shape}")
+                
+        except Exception as e:
+            raise ValueError(f"Error loading file {file_path}: {e}")
+    
+    # Compute average L1-norm distance for each file to all others
+    for i in range(n_files):
+        total_distance = 0.0
+
+        # Calculate L1-norm distance
+        abs_diff = np.abs(test_data - particle_data[i])
+        distance = np.sum(abs_diff)
+
+        print(f"  File {i} ({os.path.basename(particles_files[i])}): distance = {distance:.2f}")
+        
+        distances.append(distance)
+    
+    # Find index of minimum average distance (median shape)
+    closest_index = np.argmin(distances)
+    
+    print(f"Closest shape: File {closest_index} ({os.path.basename(particles_files[closest_index])})")
+    print(f"Distance: {distances[closest_index]:.2f}")
+    
+    return closest_index
