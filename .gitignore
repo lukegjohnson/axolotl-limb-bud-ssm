@@ -1,8 +1,9 @@
 # Directories to ignore
-Data
+Data*
 .vs
 __pycache__
-Output
+Output*
 
 # Files to ignore
 Groomedreference.vtk
+test_*
