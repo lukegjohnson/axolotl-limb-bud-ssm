@@ -18,6 +18,7 @@ import shapeworks as sw
 
 # Import utility functions from existing codebase
 from utils import find_mean_shape, find_mean_shape_world, extract_rotation_around_z, compute_median_shape, find_closest_shape
+import DeepSSMUtils.run_utils as run_utils
 
 def load_existing_project(final_swproj_path):
     """
@@ -25,14 +26,10 @@ def load_existing_project(final_swproj_path):
     """
     print(f"Loading existing project from: {final_swproj_path}")
     
-    with open(final_swproj_path, 'r') as f:
-        project_data = json.load(f)
-    
-    # Extract key information
-    subjects = project_data.get('data', [])
-    optimize_params = project_data.get('optimize', {})
-    
-    return project_data, subjects, optimize_params
+    project = sw.Project()
+    project.load(final_swproj_path)
+
+    return project
 
 def create_output_directory():
     """
@@ -80,52 +77,65 @@ def get_mean_shape_particles(source_project_dir):
     print(f"Using mean shape: {mean_shape_file}")
     return mean_shape_file
 
-def copy_fixed_subjects(project_data, output_dir, project_location):
+def copy_fixed_subjects(existing_project, new_project_location):
     """
     Copy fixed subjects from existing project to new project
     """
     print("Setting up fixed subjects from existing project...")
     
     fixed_subjects = []
-    existing_subjects = project_data.get('data', [])
+    existing_subjects = existing_project.get_subjects()
+    existing_project_path = existing_project.get_project_path()
+
+    new_particles_directory = os.path.join(new_project_location, 'FD_particles/')
+    if not os.path.exists(new_particles_directory):
+        os.makedirs(new_particles_directory)
     
-    for subject_data in existing_subjects:
-        subject = sw.Subject()
+    for existing_subject in existing_subjects:
+        fixed_subject = existing_subject
         
         # Get original shape file (relative to new project location)
-        original_shape = subject_data.get('shape_1', '')
+        original_shape = existing_subject.get_original_filenames()[0]
         if original_shape:
             # Convert relative paths to absolute then back to relative for new location
-            abs_shape = os.path.abspath(os.path.join(os.path.dirname(project_data['_source_file']), original_shape))
-            rel_shape = sw.utils.get_relative_paths([abs_shape], project_location)[0]
-            subject.set_original_filenames([rel_shape])
+            abs_shape = os.path.abspath(os.path.join(existing_project_path, original_shape))
+            rel_shape = sw.utils.get_relative_paths([abs_shape], new_project_location)[0]
+            fixed_subject.set_original_filenames([rel_shape])
         
         # Get groomed file
-        groomed_file = subject_data.get('groomed_1', '')
+        groomed_file = existing_subject.get_groomed_filenames()[0]
         if groomed_file:
-            abs_groomed = os.path.abspath(os.path.join(os.path.dirname(project_data['_source_file']), groomed_file))
-            rel_groomed = sw.utils.get_relative_paths([abs_groomed], project_location)[0]
-            subject.set_groomed_filenames([rel_groomed])
+            abs_groomed = os.path.abspath(os.path.join(existing_project_path, groomed_file))
+            rel_groomed = sw.utils.get_relative_paths([abs_groomed], new_project_location)[0]
+            fixed_subject.set_groomed_filenames([rel_groomed])
+
+        # Remove landmarks file
+        fixed_subject.set_landmarks_filenames([""])
         
         # Get particle files
-        local_particles = subject_data.get('local_particles_1', '')
-        world_particles = subject_data.get('world_particles_1', '')
+        # Because of a frustrating bug in SW, there appears to be a character limit for relative paths
+        # This means we have to copy the particles files to a closer local folder.
+        local_particles = existing_subject.get_local_particle_filenames()[0]
+        world_particles = existing_subject.get_world_particle_filenames()[0]
         
         if local_particles:
-            abs_local = os.path.abspath(os.path.join(os.path.dirname(project_data['_source_file']), local_particles))
-            rel_local = sw.utils.get_relative_paths([abs_local], project_location)[0]
-            subject.set_local_particle_filenames([rel_local])
+            abs_local = os.path.abspath(os.path.join(existing_project_path, local_particles))
+            shutil.copy(abs_local, os.path.join(new_particles_directory, os.path.basename(abs_local)))
+            rel_local = sw.utils.get_relative_paths([os.path.join(new_particles_directory, os.path.basename(abs_local))], new_project_location)[0]
+            fixed_subject.set_local_particle_filenames([rel_local])
+            fixed_subject.set_landmarks_filenames([rel_local])
         
         if world_particles:
-            abs_world = os.path.abspath(os.path.join(os.path.dirname(project_data['_source_file']), world_particles))
-            rel_world = sw.utils.get_relative_paths([abs_world], project_location)[0]
-            subject.set_world_particle_filenames([rel_world])
+            abs_world = os.path.abspath(os.path.join(existing_project_path, world_particles))
+            shutil.copy(abs_world, os.path.join(new_particles_directory, os.path.basename(abs_world)))
+            rel_world = sw.utils.get_relative_paths([os.path.join(new_particles_directory, os.path.basename(abs_world))], new_project_location)[0]
+            fixed_subject.set_world_particle_filenames([rel_world])
         
         # Mark as fixed
-        subject.set_extra_values({"fixed": "yes"})
-        subject.set_name(subject_data.get('name', ''))
+        fixed_subject.set_extra_values({"fixed": "yes"})
+        #subject.set('name', subject_data.get('name', ''))
         
-        fixed_subjects.append(subject)
+        fixed_subjects.append(fixed_subject)
     
     print(f"Created {len(fixed_subjects)} fixed subjects")
     return fixed_subjects
@@ -165,10 +175,11 @@ def setup_new_subjects(data_fd_dir, mean_shape_particles, output_dir, project_lo
             rel_mean = sw.utils.get_relative_paths([mean_shape_particles], project_location)[0]
             subject.set_local_particle_filenames([rel_mean])
             subject.set_world_particle_filenames([rel_mean])
+            subject.set_landmarks_filenames([rel_mean])
         
         # Mark as new (not fixed)
         subject.set_extra_values({"fixed": "no"})
-        subject.set_name(shape_name)
+        #subject.set('name', shape_name)
         
         new_subjects.append(subject)
         print(f"Added new subject: {shape_name}")
@@ -176,38 +187,38 @@ def setup_new_subjects(data_fd_dir, mean_shape_particles, output_dir, project_lo
     print(f"Created {len(new_subjects)} new subjects")
     return new_subjects
 
-def apply_grooming_to_new_shapes(new_shape_files, output_dir):
+def align_new_shapes_to_reference(project, existing_project):
     """
-    Apply grooming pipeline to new shapes (alignment and distance transform)
+    Align new shapes in project to existing project's reference.
     """
-    print("Applying grooming to new shapes...")
+    print("Aligning new shapes in project to reference...")
     
-    # Create groomed directory
-    groomed_dir = os.path.join(output_dir, 'groomed')
-    if not os.path.exists(groomed_dir):
-        os.makedirs(groomed_dir)
+    existing_project_dir = existing_project.get_project_path()
+    current_project_dir = project.get_project_path()
+    reference_mesh_file = glob.glob(existing_project_dir + '/reference*.vtk')
+    reference_mesh = sw.Mesh(reference_mesh_file[0])
     
-    groomed_files = []
-    
-    for shape_file in new_shape_files:
-        shape_name = os.path.basename(shape_file).replace('.stl', '')
-        print(f"Grooming: {shape_name}")
-        
-        # Load the mesh
-        mesh = sw.Mesh(shape_file)
-        
-        # Apply Z-axis alignment (using existing utility functions)
-        # Note: This may need adaptation based on the existing alignment logic
-        
-        # Convert to distance transform for optimization
-        # For STL meshes, we may need to convert to image first
-        
-        # Save groomed result
-        groomed_file = os.path.join(groomed_dir, f"{shape_name}_groomed.stl")
-        mesh.write(groomed_file)
-        groomed_files.append(groomed_file)
-    
-    return groomed_files
+    subjects = project.get_subjects()
+
+    for i in range(len(subjects)):
+        if subjects[i].get_groomed_transforms() == []:
+            shape_file = subjects[i].get_original_filenames()[0]
+            abs_shape_file = os.path.abspath(os.path.join(current_project_dir, shape_file))
+
+            print(f"Aligning: {os.path.basename(shape_file).replace('.stl', '')}")
+
+            mesh = sw.Mesh(abs_shape_file)
+            transform = mesh.createTransform(reference_mesh, sw.Mesh.AlignmentType.Rigid, 100)
+
+            # Extract rotation around z-axis from alignment transform
+            alignment_transform = run_utils.convert_transform_to_numpy(transform)
+
+            final_transform = extract_rotation_around_z(alignment_transform)
+
+            subjects[i].set_groomed_transforms([final_transform.flatten()])
+
+    project.set_subjects(subjects)
+    project.save()
 
 def create_project_with_fixed_domains(fixed_subjects, new_subjects, optimize_params, output_dir, timestamp):
     """
@@ -222,33 +233,14 @@ def create_project_with_fixed_domains(fixed_subjects, new_subjects, optimize_par
     project.set_subjects(all_subjects)
     
     # Set optimization parameters (adapted from existing project)
-    parameters = sw.Parameters()
+    parameters = optimize_params
     
-    # Use parameters from existing project but adapt for fixed domains
-    param_dict = {
-        "number_of_particles": int(optimize_params.get("number_of_particles", 512)),
-        "use_normals": int(optimize_params.get("use_normals", 1)),
-        "normals_strength": float(optimize_params.get("normals_strength", 10)),
-        "checkpointing_interval": 0,
-        "keep_checkpoints": 0,
-        "iterations_per_split": int(optimize_params.get("iterations_per_split", 1)),
-        "optimization_iterations": 1000,  # Reduced for fixed domains
-        "starting_regularization": float(optimize_params.get("starting_regularization", 50000)),
-        "ending_regularization": float(optimize_params.get("ending_regularization", 5000)),
-        "relative_weighting": float(optimize_params.get("relative_weighting", 10)),
-        "initial_relative_weighting": float(optimize_params.get("initial_relative_weighting", 0.001)),
-        "procrustes_interval": int(optimize_params.get("procrustes_interval", 10)),
-        "procrustes_scaling": int(optimize_params.get("procrustes_scaling", 0)),
-        "save_init_splits": 0,
-        "verbosity": 1,
-        "narrow_band": float(optimize_params.get("narrow_band", 4)),
-        "use_landmarks": int(optimize_params.get("use_landmarks", 1)),
-        "multiscale": int(optimize_params.get("multiscale", 0)),
-        "geodesic_cache_multiplier": 0
-    }
-    
-    for key, value in param_dict.items():
-        parameters.set(key, sw.Variant(value))
+    # Reduce optimization_iterations for fixed domains - originally 2500
+    parameters.set("optimization_iterations", sw.Variant(1000))
+    parameters.set("save_init_splits", sw.Variant(0))
+    parameters.set("use_fixed_subjects", sw.Variant(1))
+    parameters.set("fixed_subjects_column", sw.Variant("fixed"))
+    parameters.set("fixed_subjects_choice", sw.Variant("yes"))
     
     project.set_parameters("optimize", parameters)
     
@@ -266,7 +258,11 @@ def create_project_with_fixed_domains(fixed_subjects, new_subjects, optimize_par
     project_file = os.path.join(output_dir, f"FD.swproj")
     project.save(project_file)
     
-    print(f"Project saved to: {project_file}")
+    print(f"Project saved to: {os.path.abspath(project_file)}")
+
+    # analyze_cmd = ('ShapeWorksStudio ' + os.path.basename(project_file)).split()
+    # subprocess.check_call(analyze_cmd, cwd=os.path.abspath(output_dir))
+
     return project_file
 
 def run_optimization(project_file):
@@ -275,11 +271,11 @@ def run_optimization(project_file):
     """
     print("Running ShapeWorks optimization...")
     
-    optimize_cmd = ['shapeworks', 'optimize', '--progress', '--name', project_file]
+    optimize_cmd = ['shapeworks', 'optimize', '--progress', '--name', os.path.basename(project_file)]
     print(f"Running: {' '.join(optimize_cmd)}")
     
     try:
-        subprocess.check_call(optimize_cmd)
+        subprocess.check_call(optimize_cmd, cwd=os.path.dirname(project_file))
         print("Optimization completed successfully!")
     except subprocess.CalledProcessError as e:
         print(f"Optimization failed: {e}")
@@ -293,11 +289,11 @@ def launch_analysis(project_file):
     """
     print("Launching ShapeWorksStudio for analysis...")
     
-    analyze_cmd = ['ShapeWorksStudio', project_file]
+    analyze_cmd = ['ShapeWorksStudio', os.path.basename(project_file)]
     print(f"Running: {' '.join(analyze_cmd)}")
     
     try:
-        subprocess.check_call(analyze_cmd)
+        subprocess.check_call(analyze_cmd, cwd=os.path.dirname(project_file))
         print("Analysis completed!")
     except subprocess.CalledProcessError as e:
         print(f"Analysis failed: {e}")
@@ -326,16 +322,17 @@ def main():
     project_location = output_dir
     
     # Load existing project
-    project_data, existing_subjects, optimize_params = load_existing_project(source_project_path)
+    existing_project = load_existing_project(source_project_path)
+    optimize_params = existing_project.get_parameters("optimize")
     
-    # Store source file path for relative path calculations
-    project_data['_source_file'] = source_project_path
+    # # Store source file path for relative path calculations
+    # project_data['_source_file'] = source_project_path
     
     # Get mean shape particles
     mean_shape_particles = get_mean_shape_particles(source_project_dir)
     
     # Copy fixed subjects
-    fixed_subjects = copy_fixed_subjects(project_data, output_dir, project_location)
+    fixed_subjects = copy_fixed_subjects(existing_project, project_location)
     
     # Setup new subjects
     new_subjects = setup_new_subjects(data_fd_dir, mean_shape_particles, output_dir, project_location)
@@ -345,6 +342,11 @@ def main():
     
     # Create project
     project_file = create_project_with_fixed_domains(fixed_subjects, new_subjects, optimize_params, output_dir, timestamp)
+
+    current_project = sw.Project()
+    current_project.load(project_file)
+
+    align_new_shapes_to_reference(current_project, existing_project)
     
     # Run optimization
     if run_optimization(project_file):
