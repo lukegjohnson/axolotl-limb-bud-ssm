@@ -319,57 +319,57 @@ if not os.path.exists(status_directory + '/save_done.txt'):
     world_meanshape_file = shape_model_dir + "world_mean_shape.particles"
     #meanshape_file = output_directory + "meanshape_particles_studio.particles"
 
-    # median_index = compute_median_shape(world_particle_files)
+    median_index = compute_median_shape(world_particle_files)
 
-    # median_name = re.split(r'[\\/]', all_mesh_files[median_index])[-1].replace("_FinalMesh.stl", "")
+    median_name = re.split(r'[\\/]', all_mesh_files[median_index])[-1].replace("_FinalMesh.stl", "")
 
-    # print("Found median shape: " + median_name)
-
-    # # Make a copy of the reference mesh
-    # median_mesh = mesh_list[median_index]
-    # median_mesh.copy().write(output_directory + 'median_' + median_name + '.vtk')
-    # median_mesh.copy().write(output_directory + 'median_' + median_name + '.stl')
-
-    # median_particle_file = local_particle_files[median_index]
-
-    # median_particles = np.loadtxt(median_particle_file)
-    # meanshape_particles = np.loadtxt(world_meanshape_file)
-
-    # # Create mesh warper object
-    # warper = sw.MeshWarper()
-
-    # # Load reference mesh and reference particle set
-    # warper.generateWarp(median_mesh, median_particles)
-
-    # mean_mesh = warper.buildMesh(meanshape_particles)
-    # mean_mesh.copy().write(output_directory + 'FINAL_meanshape_test.vtk')
-    # mean_mesh.copy().write(output_directory + 'FINAL_meanshape_test.stl')
-
-    closest_index = find_closest_shape(world_meanshape_file, world_particle_files)
-
-    closest_name = re.split(r'[\\/]', all_mesh_files[closest_index])[-1].replace("_FinalMesh.stl", "")
-
-    print("Found closest shape: " + closest_name)
+    print("Found median shape: " + median_name)
 
     # Make a copy of the reference mesh
-    closest_mesh = mesh_list[closest_index]
-    closest_mesh.copy().write(output_directory + 'closest_' + closest_name + '.vtk')
-    closest_mesh.copy().write(output_directory + 'closest_' + closest_name + '.stl')
+    median_mesh = mesh_list[median_index]
+    median_mesh.copy().write(output_directory + 'median_' + median_name + '.vtk')
+    median_mesh.copy().write(output_directory + 'median_' + median_name + '.stl')
 
-    closest_particle_file = local_particle_files[closest_index]
+    median_particle_file = local_particle_files[median_index]
 
-    closest_particles = np.loadtxt(closest_particle_file)
+    median_particles = np.loadtxt(median_particle_file)
     meanshape_particles = np.loadtxt(world_meanshape_file)
 
     # Create mesh warper object
     warper = sw.MeshWarper()
 
     # Load reference mesh and reference particle set
-    warper.generateWarp(closest_mesh, closest_particles)
+    warper.generateWarp(median_mesh, median_particles)
 
     mean_mesh = warper.buildMesh(meanshape_particles)
     mean_mesh.copy().write(output_directory + 'FINAL_meanshape_test.vtk')
     mean_mesh.copy().write(output_directory + 'FINAL_meanshape_test.stl')
+
+    # closest_index = find_closest_shape(world_meanshape_file, world_particle_files)
+
+    # closest_name = re.split(r'[\\/]', all_mesh_files[closest_index])[-1].replace("_FinalMesh.stl", "")
+
+    # print("Found closest shape: " + closest_name)
+
+    # # Make a copy of the reference mesh
+    # closest_mesh = mesh_list[closest_index]
+    # closest_mesh.copy().write(output_directory + 'closest_' + closest_name + '.vtk')
+    # closest_mesh.copy().write(output_directory + 'closest_' + closest_name + '.stl')
+
+    # closest_particle_file = local_particle_files[closest_index]
+
+    # closest_particles = np.loadtxt(closest_particle_file)
+    # meanshape_particles = np.loadtxt(world_meanshape_file)
+
+    # # Create mesh warper object
+    # warper = sw.MeshWarper()
+
+    # # Load reference mesh and reference particle set
+    # warper.generateWarp(closest_mesh, closest_particles)
+
+    # mean_mesh = warper.buildMesh(meanshape_particles)
+    # mean_mesh.copy().write(output_directory + 'FINAL_meanshape_test.vtk')
+    # mean_mesh.copy().write(output_directory + 'FINAL_meanshape_test.stl')
 
     # Create completion marker file
     open(status_directory + "/save_done.txt", 'w').close()
