@@ -7,3 +7,4 @@ Output*
 # Files to ignore
 Groomedreference.vtk
 test_*
+*.cpp
