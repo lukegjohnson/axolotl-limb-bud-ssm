@@ -1,6 +1,7 @@
 import os
 import glob
 import numpy as np
+import shapeworks as sw
 
 def find_mean_shape(shapeModelDir, ids, outputDir=None):
 
@@ -245,3 +246,276 @@ def find_closest_shape(test_particles_file, particles_files):
     print(f"Distance: {distances[closest_index]:.2f}")
     
     return closest_index
+
+# ============================================================================
+# Particle Normal Evaluation Functions
+# ============================================================================
+
+def cartesian_to_spherical(cartesian):
+    """
+    Convert cartesian coordinates to spherical coordinates.
+    
+    Args:
+        cartesian: numpy array of shape (3,) representing (x, y, z)
+        
+    Returns:
+        numpy array of shape (3,) representing (r, theta, phi)
+        where r is radius, theta is azimuth angle, phi is polar angle
+    """
+    x, y, z = cartesian[0], cartesian[1], cartesian[2]
+    r = np.sqrt(x**2 + y**2 + z**2)
+    
+    # Handle case where r is 0 (origin)
+    if r < 1e-10:
+        return np.array([0.0, 0.0, 0.0])
+    
+    theta = np.arctan2(y, x)  # azimuth angle
+    phi = np.arccos(z / r)   # polar angle
+    
+    return np.array([r, theta, phi])
+
+def spherical_to_cartesian(spherical):
+    """
+    Convert spherical coordinates to cartesian coordinates.
+    
+    Args:
+        spherical: numpy array of shape (3,) representing (r, theta, phi)
+        
+    Returns:
+        numpy array of shape (3,) representing (x, y, z)
+    """
+    r, theta, phi = spherical[0], spherical[1], spherical[2]
+    
+    x = r * np.sin(phi) * np.cos(theta)
+    y = r * np.sin(phi) * np.sin(theta)
+    z = r * np.cos(phi)
+    
+    return np.array([x, y, z])
+
+def average_theta_arc(angles):
+    """
+    Average angles on a unit sphere using circular statistics.
+    This handles the periodicity of angles correctly.
+    
+    Args:
+        angles: numpy array of angles in radians
+        
+    Returns:
+        float: averaged angle in radians
+    """
+    # Convert angles to unit vectors in 2D
+    x_coords = np.cos(angles)
+    y_coords = np.sin(angles)
+    
+    # Average the vectors
+    avg_x = np.mean(x_coords)
+    avg_y = np.mean(y_coords)
+    
+    # Convert back to angle
+    avg_angle = np.arctan2(avg_y, avg_x)
+    
+    return avg_angle
+
+def calculate_normal_at_point(mesh, point, idx=-1):
+    """
+    Calculate normal at a specific point on a mesh using barycentric interpolation.
+    This corresponds to the C++ calculate_normal_at_point function.
+    
+    Args:
+        mesh: shapeworks.Mesh object
+        point: numpy array of shape (3,) representing the point coordinates
+        idx: optional particle index for caching (not used in Python version)
+        
+    Returns:
+        numpy array of shape (3,) representing the interpolated normal
+    """
+    # Find the closest face to the point
+    face_id = mesh.getClosestFace(point)
+    
+    # Compute barycentric coordinates of the point relative to that face
+    barycentric_coords = mesh.computeBarycentricCoordinates(point, face_id)
+    
+    # Get the face vertices
+    face_vertices = mesh.getFace(face_id)
+    
+    # Initialize weighted normal
+    weighted_normal = np.array([0.0, 0.0, 0.0])
+    
+    # Get normals for each vertex of the face and interpolate
+    for i in range(3):
+        vertex_id = face_vertices[i]
+        
+        # Get the normal for this vertex
+        # ShapeWorks stores normals as point data
+        normal = mesh.getMultiFieldValue("normals", vertex_id)
+        if len(normal) >= 3:
+            vertex_normal = np.array([normal[0], normal[1], normal[2]])
+        else:
+            # Fallback: compute face normal if vertex normals not available
+            v0 = mesh.getPoint(face_vertices[0])
+            v1 = mesh.getPoint(face_vertices[1])
+            v2 = mesh.getPoint(face_vertices[2])
+            edge1 = np.array(v1) - np.array(v0)
+            edge2 = np.array(v2) - np.array(v0)
+            vertex_normal = np.cross(edge1, edge2)
+            vertex_normal = vertex_normal / np.linalg.norm(vertex_normal)
+        
+        # Add weighted contribution
+        weighted_normal += vertex_normal * barycentric_coords[i]
+    
+    # Normalize the result
+    norm = np.linalg.norm(weighted_normal)
+    if norm > 1e-10:
+        weighted_normal = weighted_normal / norm
+    
+    return weighted_normal
+
+def sample_normal_at_point(mesh, point):
+    """
+    Sample normal at a point on a mesh surface.
+    This is the main interface function that corresponds to the C++ version.
+    
+    Args:
+        mesh: shapeworks.Mesh object
+        point: numpy array of shape (3,) representing the point coordinates
+        
+    Returns:
+        numpy array of shape (3,) representing the normal at that point
+    """
+    return calculate_normal_at_point(mesh, point)
+
+def evaluate_particle_normals(particles, normals):
+    """
+    Evaluate particle normals by computing angular deviations from mean normals.
+    Corresponds to ParticleNormalEvaluation::evaluate_particle_normals in C++.
+    
+    Args:
+        particles: numpy array of shape (3*num_particles, num_shapes)
+                  containing particle coordinates
+        normals: numpy array of shape (3*num_particles, num_shapes)
+                 containing normal coordinates
+        
+    Returns:
+        numpy array of shape (num_particles,) with angular deviations in degrees
+    """
+    num_shapes = particles.shape[1]
+    num_particles = particles.shape[0] // 3
+    
+    # Initialize arrays for spherical coordinates
+    thetas = np.zeros((num_particles, num_shapes))
+    phis = np.zeros((num_particles, num_shapes))
+    result = np.zeros(num_particles)
+    
+    # Convert normals to spherical coordinates
+    for shape_idx in range(num_shapes):
+        for particle_idx in range(num_particles):
+            # Extract current normal
+            cur_normal = np.array([
+                normals[particle_idx * 3 + 0, shape_idx],
+                normals[particle_idx * 3 + 1, shape_idx],
+                normals[particle_idx * 3 + 2, shape_idx]
+            ])
+            
+            # Convert to spherical coordinates
+            cur_normal_spherical = cartesian_to_spherical(cur_normal)
+            phis[particle_idx, shape_idx] = cur_normal_spherical[1]  # theta (azimuth)
+            thetas[particle_idx, shape_idx] = cur_normal_spherical[2]  # phi (polar)
+    
+    # Compute mean normal for every particle
+    average_normals = np.zeros((num_particles, 3))
+    for particle_idx in range(num_particles):
+        # Average spherical coordinates using circular statistics
+        avg_normal_spherical = np.array([1.0, 
+                                        average_theta_arc(phis[particle_idx, :]),
+                                        average_theta_arc(thetas[particle_idx, :])])
+        
+        # Convert back to cartesian
+        avg_normal_cart = spherical_to_cartesian(avg_normal_spherical)
+        average_normals[particle_idx, :] = avg_normal_cart
+    
+    # Compute angular deviations
+    for particle_idx in range(num_particles):
+        cur_cos_appex = 0.0
+        
+        # Mean normal for this particle
+        nx_jj = average_normals[particle_idx, 0]
+        ny_jj = average_normals[particle_idx, 1]
+        nz_jj = average_normals[particle_idx, 2]
+        
+        # Sum dot products with all shape normals for this particle
+        for shape_idx in range(num_shapes):
+            nx_kk = normals[particle_idx * 3 + 0, shape_idx]
+            ny_kk = normals[particle_idx * 3 + 1, shape_idx]
+            nz_kk = normals[particle_idx * 3 + 2, shape_idx]
+            
+            cur_cos_appex += (nx_jj * nx_kk + ny_jj * ny_kk + nz_jj * nz_kk)
+        
+        cur_cos_appex /= num_shapes
+        
+        # Arc cosine
+        cur_angle = np.arccos(np.clip(cur_cos_appex, -1.0, 1.0))
+        
+        # Convert to degrees
+        cur_angle *= 180.0 / np.pi
+        
+        result[particle_idx] = cur_angle
+    
+    return result
+
+def threshold_particle_normals(angles, max_angle_degrees):
+    """
+    Threshold particle normals based on maximum allowed angle.
+    Corresponds to ParticleNormalEvaluation::threshold_particle_normals in C++.
+    
+    Args:
+        angles: numpy array of angular deviations in degrees
+        max_angle_degrees: float, maximum allowed angle in degrees
+        
+    Returns:
+        numpy array of booleans indicating which particles pass the threshold
+    """
+    result = angles < max_angle_degrees
+    return result
+
+def compute_particle_normals(particles, meshes):
+    """
+    Compute normals for particles at mesh surface points.
+    Corresponds to ParticleNormalEvaluation::compute_particle_normals in C++.
+    
+    Args:
+        particles: numpy array of shape (3*num_particles, num_shapes)
+        meshes: list of shapeworks.Mesh objects, one per shape
+        
+    Returns:
+        numpy array of shape (3*num_particles, num_shapes) containing normals
+    """
+    num_shapes = particles.shape[1]
+    num_particles = particles.shape[0] // 3
+    
+    if len(meshes) != num_shapes:
+        raise ValueError(f"Number of shapes ({num_shapes}) does not match number of meshes ({len(meshes)})")
+    
+    normals = np.zeros((particles.shape[0], particles.shape[1]))
+    
+    # Ensure meshes have normals computed
+    for mesh in meshes:
+        mesh.computeNormals()
+    
+    for particle_idx in range(num_particles):
+        for shape_idx in range(num_shapes):
+            # Extract particle position
+            position = np.array([
+                particles[particle_idx * 3 + 0, shape_idx],
+                particles[particle_idx * 3 + 1, shape_idx],
+                particles[particle_idx * 3 + 2, shape_idx]
+            ])
+            
+            # Sample normal at this position
+            normal = sample_normal_at_point(meshes[shape_idx], position)
+            
+            # Store in result matrix
+            normals[particle_idx * 3 + 0, shape_idx] = normal[0]
+            normals[particle_idx * 3 + 1, shape_idx] = normal[1]
+            normals[particle_idx * 3 + 2, shape_idx] = normal[2]
+    
+    return normals
