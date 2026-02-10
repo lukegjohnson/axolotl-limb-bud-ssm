@@ -330,10 +330,10 @@ def calculate_normal_at_point(mesh, point, idx=-1):
         numpy array of shape (3,) representing the interpolated normal
     """
     # Find the closest face to the point
-    face_id = mesh.getClosestFace(point)
+    close_p, face_id = mesh.closestPoint(point)
     
     # Compute barycentric coordinates of the point relative to that face
-    barycentric_coords = mesh.computeBarycentricCoordinates(point, face_id)
+    barycentric_coords = compute_barycentric_coordinates(point, mesh, face_id)
     
     # Get the face vertices
     face_vertices = mesh.getFace(face_id)
@@ -347,7 +347,7 @@ def calculate_normal_at_point(mesh, point, idx=-1):
         
         # Get the normal for this vertex
         # ShapeWorks stores normals as point data
-        normal = mesh.getMultiFieldValue("normals", vertex_id)
+        normal = mesh.getMultiFieldValue("Normals", vertex_id)
         if len(normal) >= 3:
             vertex_normal = np.array([normal[0], normal[1], normal[2]])
         else:
@@ -384,22 +384,22 @@ def sample_normal_at_point(mesh, point):
     """
     return calculate_normal_at_point(mesh, point)
 
-def evaluate_particle_normals(particles, normals):
+def evaluate_particle_normals(normals_list):
     """
     Evaluate particle normals by computing angular deviations from mean normals.
     Corresponds to ParticleNormalEvaluation::evaluate_particle_normals in C++.
     
     Args:
-        particles: numpy array of shape (3*num_particles, num_shapes)
-                  containing particle coordinates
-        normals: numpy array of shape (3*num_particles, num_shapes)
-                 containing normal coordinates
+        particle_files: list of .PARTICLES files, one per shape
+        normals_list: list of numpy arrays, one per shape, (3*num_particles)
+                 containing normal coordinates at particle locations
         
     Returns:
-        numpy array of shape (num_particles,) with angular deviations in degrees
+        numpy array of shape (1*num_particles) with average angular deviation 
+            from mean normal direction in degrees
     """
-    num_shapes = particles.shape[1]
-    num_particles = particles.shape[0] // 3
+    num_shapes = len(normals_list)
+    num_particles = len(normals_list[0][:,0])
     
     # Initialize arrays for spherical coordinates
     thetas = np.zeros((num_particles, num_shapes))
@@ -408,13 +408,12 @@ def evaluate_particle_normals(particles, normals):
     
     # Convert normals to spherical coordinates
     for shape_idx in range(num_shapes):
+
+        normals = normals_list[shape_idx]
+
         for particle_idx in range(num_particles):
             # Extract current normal
-            cur_normal = np.array([
-                normals[particle_idx * 3 + 0, shape_idx],
-                normals[particle_idx * 3 + 1, shape_idx],
-                normals[particle_idx * 3 + 2, shape_idx]
-            ])
+            cur_normal = normals[particle_idx, :]
             
             # Convert to spherical coordinates
             cur_normal_spherical = cartesian_to_spherical(cur_normal)
@@ -438,17 +437,24 @@ def evaluate_particle_normals(particles, normals):
         cur_cos_appex = 0.0
         
         # Mean normal for this particle
-        nx_jj = average_normals[particle_idx, 0]
-        ny_jj = average_normals[particle_idx, 1]
-        nz_jj = average_normals[particle_idx, 2]
+        average_normal = average_normals[particle_idx]
+        # nx_jj = average_normals[particle_idx, 0]
+        # ny_jj = average_normals[particle_idx, 1]
+        # nz_jj = average_normals[particle_idx, 2]
         
         # Sum dot products with all shape normals for this particle
         for shape_idx in range(num_shapes):
-            nx_kk = normals[particle_idx * 3 + 0, shape_idx]
-            ny_kk = normals[particle_idx * 3 + 1, shape_idx]
-            nz_kk = normals[particle_idx * 3 + 2, shape_idx]
+
+            normals = normals_list[shape_idx]
+
+            normal = normals[particle_idx]
+
+            # nx_kk = normals[particle_idx * 3 + 0]
+            # ny_kk = normals[particle_idx * 3 + 1]
+            # nz_kk = normals[particle_idx * 3 + 2]
             
-            cur_cos_appex += (nx_jj * nx_kk + ny_jj * ny_kk + nz_jj * nz_kk)
+            # cur_cos_appex += (np.dot(nx_jj, nx_kk) + np.dot(ny_jj, ny_kk) + np.dot(nz_jj, nz_kk))
+            cur_cos_appex += np.dot(average_normal, normal)
         
         cur_cos_appex /= num_shapes
         
@@ -477,45 +483,90 @@ def threshold_particle_normals(angles, max_angle_degrees):
     result = angles < max_angle_degrees
     return result
 
-def compute_particle_normals(particles, meshes):
+def compute_particle_normals(particle_files, meshes):
     """
     Compute normals for particles at mesh surface points.
     Corresponds to ParticleNormalEvaluation::compute_particle_normals in C++.
     
     Args:
-        particles: numpy array of shape (3*num_particles, num_shapes)
-        meshes: list of shapeworks.Mesh objects, one per shape
+        particle_files: list of .PARTICLES files, one per shape
+        meshes: list of corresponding shapeworks.Mesh objects, one per shape
         
     Returns:
-        numpy array of shape (3*num_particles, num_shapes) containing normals
+        list of numpy arrays, one per shape, each containing normal vectors corresponding to
+            shape particles
     """
-    num_shapes = particles.shape[1]
-    num_particles = particles.shape[0] // 3
+    num_shapes = len(particle_files)
+    # num_particles = particles.shape[0] // 3
     
     if len(meshes) != num_shapes:
         raise ValueError(f"Number of shapes ({num_shapes}) does not match number of meshes ({len(meshes)})")
     
-    normals = np.zeros((particles.shape[0], particles.shape[1]))
+    normals_list = []
     
     # Ensure meshes have normals computed
     for mesh in meshes:
         mesh.computeNormals()
-    
-    for particle_idx in range(num_particles):
-        for shape_idx in range(num_shapes):
+
+    for i in range(len(particle_files)):
+        particles = np.loadtxt(particle_files[i])
+
+        # Initialize array for normals
+        normals = np.empty_like(particles)
+
+        # Loop through particles
+        for j in range(len(particles[:,0])):
             # Extract particle position
             position = np.array([
-                particles[particle_idx * 3 + 0, shape_idx],
-                particles[particle_idx * 3 + 1, shape_idx],
-                particles[particle_idx * 3 + 2, shape_idx]
+                particles[j, 0],
+                particles[j, 1],
+                particles[j, 2]
             ])
             
             # Sample normal at this position
-            normal = sample_normal_at_point(meshes[shape_idx], position)
+            normal = sample_normal_at_point(meshes[i], position)
             
-            # Store in result matrix
-            normals[particle_idx * 3 + 0, shape_idx] = normal[0]
-            normals[particle_idx * 3 + 1, shape_idx] = normal[1]
-            normals[particle_idx * 3 + 2, shape_idx] = normal[2]
+            # Store in result array
+            normals[j, :] = normal
+        
+        normals_list.append(normals)
     
-    return normals
+    return normals_list
+
+
+def compute_barycentric_coordinates(query_point, mesh, face_id):
+    """
+    Compute the barycentric coordinates of a point on a triangular mesh face.
+
+    Parameters:
+    query_point (np.array): 1x3 numpy array with query point location.
+    mesh (shapeworks.Mesh): Shapeworks mesh object.
+    face_id (int): Index of the face to compute barycentric coordinates for.
+
+    Returns:
+    np.array: 1x3 numpy array with barycentric coordinates.
+    """
+    # Get vertex indices of the face
+    vertex_indices = mesh.getFace(face_id)
+    
+    # Get vertex locations
+    v0 = mesh.getPoint(vertex_indices[0])
+    v1 = mesh.getPoint(vertex_indices[1])
+    v2 = mesh.getPoint(vertex_indices[2])
+    
+    # Compute vectors for the triangle
+    edge1 = v1 - v0
+    edge2 = v2 - v0
+    
+    # Compute the normal vector to the plane of the triangle
+    normal = np.cross(edge1, edge2)
+    
+    # Compute the determinant of the matrix formed by the edges and the query point
+    det = np.dot(normal, np.cross(edge1, query_point - v0))
+    
+    # Compute barycentric coordinates
+    alpha = np.dot(np.cross(query_point - v0, edge2), normal) / det
+    beta = np.dot(np.cross(edge1, query_point - v0), normal) / det
+    gamma = 1.0 - alpha - beta
+    
+    return np.array([alpha, beta, gamma])

@@ -11,6 +11,7 @@ import re
 
 import DeepSSMUtils.run_utils as run_utils
 from utils import find_mean_shape, find_mean_shape_world, extract_rotation_around_z, compute_median_shape, find_closest_shape
+from utils import compute_particle_normals, evaluate_particle_normals, threshold_particle_normals
 
 print("\nStep 0. Groom meshes w/ alignment around Z axis")
 """
@@ -370,6 +371,18 @@ if not os.path.exists(status_directory + '/save_done.txt'):
     # mean_mesh = warper.buildMesh(meanshape_particles)
     # mean_mesh.copy().write(output_directory + 'FINAL_meanshape_test.vtk')
     # mean_mesh.copy().write(output_directory + 'FINAL_meanshape_test.stl')
+
+
+    # Evaluate particle quality
+    normals_list = compute_particle_normals(local_particle_files, mesh_list)
+    angular_deviations = evaluate_particle_normals(normals_list)
+    print(angular_deviations)
+
+    good_particles_45 = threshold_particle_normals(angular_deviations, 45)
+    print(f"Number of bad particles with 45 degree threshold: {512 - np.sum(good_particles_45)}")
+
+    good_particles_30 = threshold_particle_normals(angular_deviations, 30)
+    print(f"Number of bad particles with 30 degree threshold: {512 - np.sum(good_particles_30)}")
 
     # Create completion marker file
     open(status_directory + "/save_done.txt", 'w').close()
