@@ -11,7 +11,7 @@ import re
 
 import DeepSSMUtils.run_utils as run_utils
 from utils import find_mean_shape, find_mean_shape_world, extract_rotation_around_z, compute_median_shape, find_closest_shape
-from utils import compute_particle_normals, evaluate_particle_normals, threshold_particle_normals
+from utils import compute_particle_normals, evaluate_particle_normals, threshold_particle_normals, remove_half_indices, find_false_indices
 
 print("\nStep 0. Groom meshes w/ alignment around Z axis")
 """
@@ -175,6 +175,78 @@ if not os.path.exists(status_directory + '/base_done.txt'):
 
     # Create completion marker file
     open(status_directory + "/base_done.txt", 'w').close()
+
+    # Analyze initial model
+    print("\nOpening studio to display initial model. \nClose studio to continue running the use case.\n")
+    analyze_cmd = ('ShapeWorksStudio ' + spreadsheet_file).split()
+    subprocess.check_call(analyze_cmd)
+
+# Identify bad particles
+particles_directory = output_directory + "BASE_particles/"
+particles_files = [file_name for file_name in glob.glob(particles_directory + '*local.particles')
+    for shape_id in base_shape_ids if shape_id in file_name]
+
+# Sort transforms into batches
+base_mesh_list = []
+for i in range(len(all_mesh_files)):
+    if all_mesh_files[i] in base_mesh_files:
+        base_mesh_list.append(mesh_list[i])
+
+normals_list = compute_particle_normals(particles_files, base_mesh_list)
+angular_deviations = evaluate_particle_normals(normals_list)
+
+good_particles = threshold_particle_normals(angular_deviations, 30)
+print(f"Number of bad particles at 30 degrees: {512 - np.sum(good_particles)}")
+
+while np.sum(good_particles) < 512:
+    # TODO remove hard-coding
+
+    # Create temp landmarks directory
+    temp_landmarks_directory = output_directory + "BASE_landmarks_temp/"
+    if not os.path.exists(temp_landmarks_directory):
+        os.makedirs(temp_landmarks_directory)
+
+    # Select indices of landmarks to include in temp landmarks files
+    # Using default random seed of 42
+    temp_landmarks_indices = remove_half_indices(math.log2(512), find_false_indices(good_particles))
+
+    for particles_file in particles_files:
+        particles = np.loadtxt(particles_file)
+
+        temp_landmarks = np.array(particles[temp_landmarks_indices, :])
+
+        np.savetxt(temp_landmarks_directory + os.path.basename(particles_file), temp_landmarks)
+
+    spreadsheet_file = output_directory + "/BASE.swproj"
+
+    project = sw.Project()
+    project.load(spreadsheet_file)
+
+    subjects = project.get_subjects()
+    for i in range(len(subjects)):
+        landmarks_file = temp_landmarks_directory + os.path.basename(particles_files[i])
+        rel_landmarks_file = sw.utils.get_relative_paths(
+            [os.getcwd() + "/" + landmarks_file], output_directory)
+        subjects[i].set_landmarks_filenames(rel_landmarks_file)
+
+    project.set_subjects(subjects)
+
+    parameters = project.get_parameters("optimize")
+    parameters.set("use_landmarks", sw.Variant(True))
+
+    project.set_parameters("optimize", parameters)
+    project.save(spreadsheet_file)
+
+    # Run optimization
+    optimize_cmd = ('shapeworks optimize --progress --name ' + spreadsheet_file).split()
+    print(optimize_cmd)
+    subprocess.check_call(optimize_cmd)
+
+    normals_list = compute_particle_normals(particles_files, base_mesh_list)
+    angular_deviations = evaluate_particle_normals(normals_list)
+
+    good_particles = threshold_particle_normals(angular_deviations, 30)
+    print(f"Number of bad particles: {512 - np.sum(good_particles)}")
 
     # Analyze initial model
     print("\nOpening studio to display initial model. \nClose studio to continue running the use case.\n")
@@ -376,7 +448,6 @@ if not os.path.exists(status_directory + '/save_done.txt'):
     # Evaluate particle quality
     normals_list = compute_particle_normals(local_particle_files, mesh_list)
     angular_deviations = evaluate_particle_normals(normals_list)
-    print(angular_deviations)
 
     good_particles_45 = threshold_particle_normals(angular_deviations, 45)
     print(f"Number of bad particles with 45 degree threshold: {512 - np.sum(good_particles_45)}")

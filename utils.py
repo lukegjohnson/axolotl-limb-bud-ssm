@@ -2,6 +2,8 @@ import os
 import glob
 import numpy as np
 import shapeworks as sw
+import random
+import math
 
 def find_mean_shape(shapeModelDir, ids, outputDir=None):
 
@@ -259,7 +261,7 @@ def cartesian_to_spherical(cartesian):
         cartesian: numpy array of shape (3,) representing (x, y, z)
         
     Returns:
-        numpy array of shape (3,) representing (r, theta, phi)
+        numpy array of shape (3,) representing (r, phi, theta)
         where r is radius, theta is azimuth angle, phi is polar angle
     """
     x, y, z = cartesian[0], cartesian[1], cartesian[2]
@@ -269,22 +271,23 @@ def cartesian_to_spherical(cartesian):
     if r < 1e-10:
         return np.array([0.0, 0.0, 0.0])
     
-    theta = np.arctan2(y, x)  # azimuth angle
+    # Change range to [0, 2*Pi], otherwise the same as np.arctan2(y, x)
+    theta = np.pi + np.arctan2(-y, -x)  # azimuth angle
     phi = np.arccos(z / r)   # polar angle
     
-    return np.array([r, theta, phi])
+    return np.array([r, phi, theta])
 
 def spherical_to_cartesian(spherical):
     """
     Convert spherical coordinates to cartesian coordinates.
     
     Args:
-        spherical: numpy array of shape (3,) representing (r, theta, phi)
+        spherical: numpy array of shape (3,) representing (r, phi, theta)
         
     Returns:
         numpy array of shape (3,) representing (x, y, z)
     """
-    r, theta, phi = spherical[0], spherical[1], spherical[2]
+    r, phi, theta = spherical[0], spherical[1], spherical[2]
     
     x = r * np.sin(phi) * np.cos(theta)
     y = r * np.sin(phi) * np.sin(theta)
@@ -292,29 +295,59 @@ def spherical_to_cartesian(spherical):
     
     return np.array([x, y, z])
 
-def average_theta_arc(angles):
-    """
-    Average angles on a unit sphere using circular statistics.
-    This handles the periodicity of angles correctly.
+def average_angle_arc(angles):
+    # """
+    # Average angles on a unit sphere using circular statistics.
+    # This handles the periodicity of angles correctly.
     
-    Args:
-        angles: numpy array of angles in radians
+    # Args:
+    #     angles: numpy array of angles in radians
         
-    Returns:
-        float: averaged angle in radians
-    """
-    # Convert angles to unit vectors in 2D
-    x_coords = np.cos(angles)
-    y_coords = np.sin(angles)
+    # Returns:
+    #     float: averaged angle in radians
+    # """
+    # # Convert angles to unit vectors in 2D
+    # x_coords = np.cos(angles)
+    # y_coords = np.sin(angles)
     
-    # Average the vectors
-    avg_x = np.mean(x_coords)
-    avg_y = np.mean(y_coords)
+    # # Average the vectors
+    # avg_x = np.mean(x_coords)
+    # avg_y = np.mean(y_coords)
     
-    # Convert back to angle
-    avg_angle = np.arctan2(avg_y, avg_x)
+    # # Convert back to angle
+    # avg_angle = np.arctan2(avg_y, avg_x)
     
-    return avg_angle
+    # return avg_angle
+    x = [mod2pi(angle) for angle in angles]  # Map to [-PI, PI]
+    x.sort()  # Ascending numerical order.
+
+    # Compute first and second moments without adding 2PI
+    A1 = sum(x)
+    A2 = sum(xi * xi for xi in x)
+
+    sz = len(x)
+    
+    best_error = float('inf')
+    best_angle = -1
+    
+    # Note: i=-1 iteration tests case where none are flipped.
+    for i in range(-1, sz):
+        if i >= 0:
+            # Flip the i'th component into the +2PI version
+            A1 += 2 * math.pi
+            A2 += 4 * math.pi * x[i] + 4 * math.pi ** 2
+        
+        angle = A1 / sz
+        error = A2 - 2 * A1 * angle + sz * angle ** 2
+        
+        if error < best_error:
+            best_error = error
+            best_angle = angle
+    
+    return mod2pi(best_angle)
+
+def mod2pi(angle):
+    return (angle + math.pi) % (2 * math.pi) - math.pi
 
 def calculate_normal_at_point(mesh, point, idx=-1):
     """
@@ -355,9 +388,9 @@ def calculate_normal_at_point(mesh, point, idx=-1):
             v0 = mesh.getPoint(face_vertices[0])
             v1 = mesh.getPoint(face_vertices[1])
             v2 = mesh.getPoint(face_vertices[2])
-            edge1 = np.array(v1) - np.array(v0)
-            edge2 = np.array(v2) - np.array(v0)
-            vertex_normal = np.cross(edge1, edge2)
+            edge0 = np.array(v1) - np.array(v0)
+            edge1 = np.array(v2) - np.array(v0)
+            vertex_normal = np.cross(edge0, edge1)
             vertex_normal = vertex_normal / np.linalg.norm(vertex_normal)
         
         # Add weighted contribution
@@ -369,20 +402,6 @@ def calculate_normal_at_point(mesh, point, idx=-1):
         weighted_normal = weighted_normal / norm
     
     return weighted_normal
-
-def sample_normal_at_point(mesh, point):
-    """
-    Sample normal at a point on a mesh surface.
-    This is the main interface function that corresponds to the C++ version.
-    
-    Args:
-        mesh: shapeworks.Mesh object
-        point: numpy array of shape (3,) representing the point coordinates
-        
-    Returns:
-        numpy array of shape (3,) representing the normal at that point
-    """
-    return calculate_normal_at_point(mesh, point)
 
 def evaluate_particle_normals(normals_list):
     """
@@ -417,16 +436,16 @@ def evaluate_particle_normals(normals_list):
             
             # Convert to spherical coordinates
             cur_normal_spherical = cartesian_to_spherical(cur_normal)
-            phis[particle_idx, shape_idx] = cur_normal_spherical[1]  # theta (azimuth)
-            thetas[particle_idx, shape_idx] = cur_normal_spherical[2]  # phi (polar)
+            phis[particle_idx, shape_idx] = cur_normal_spherical[1]  
+            thetas[particle_idx, shape_idx] = cur_normal_spherical[2]  
     
     # Compute mean normal for every particle
     average_normals = np.zeros((num_particles, 3))
     for particle_idx in range(num_particles):
         # Average spherical coordinates using circular statistics
         avg_normal_spherical = np.array([1.0, 
-                                        average_theta_arc(phis[particle_idx, :]),
-                                        average_theta_arc(thetas[particle_idx, :])])
+                                        average_angle_arc(phis[particle_idx, :]),
+                                        average_angle_arc(thetas[particle_idx, :])])
         
         # Convert back to cartesian
         avg_normal_cart = spherical_to_cartesian(avg_normal_spherical)
@@ -524,8 +543,8 @@ def compute_particle_normals(particle_files, meshes):
             ])
             
             # Sample normal at this position
-            normal = sample_normal_at_point(meshes[i], position)
-            
+            normal = calculate_normal_at_point(meshes[i], position)
+
             # Store in result array
             normals[j, :] = normal
         
@@ -555,18 +574,80 @@ def compute_barycentric_coordinates(query_point, mesh, face_id):
     v2 = mesh.getPoint(vertex_indices[2])
     
     # Compute vectors for the triangle
-    edge1 = v1 - v0
-    edge2 = v2 - v0
+    edge0 = v1 - v0
+    edge1 = v2 - v0
     
     # Compute the normal vector to the plane of the triangle
-    normal = np.cross(edge1, edge2)
+    normal = np.cross(edge0, edge1)
+
+    # Project query point onto triangle plane
+    distance = np.dot(query_point - v0, normal) / np.linalg.norm(normal)
+    projected_point = query_point - distance * normal
+
+    # Vector from v0 to projected point
+    vec = projected_point - v0
+
+    # Intermediate functions, see https://gamedev.stackexchange.com/a/23745
+    d00 = np.dot(edge0, edge0)
+    d01 = np.dot(edge0, edge1)
+    d11 = np.dot(edge1, edge1)
+    d20 = np.dot(vec, edge0)
+    d21 = np.dot(vec, edge1)
+
+    denom = d00 * d11 - d01 * d01
+    beta = (d11 * d20 - d01 * d21) / denom
+    gamma = (d00 * d21 - d01 * d20) / denom
+
     
-    # Compute the determinant of the matrix formed by the edges and the query point
-    det = np.dot(normal, np.cross(edge1, query_point - v0))
+    # # Compute the determinant of the matrix formed by the edges and the query point
+    # det = np.dot(normal, np.cross(edge0, query_point - v0))
     
-    # Compute barycentric coordinates
-    alpha = np.dot(np.cross(query_point - v0, edge2), normal) / det
-    beta = np.dot(np.cross(edge1, query_point - v0), normal) / det
-    gamma = 1.0 - alpha - beta
+    # # Compute barycentric coordinates
+    # alpha = np.dot(np.cross(query_point - v0, edge1), normal) / det
+    # beta = np.dot(np.cross(edge0, query_point - v0), normal) / det
+
+    # det = np.dot(np.cross(edge0, edge1), projected_point - v0)
+    
+    # alpha = np.dot(np.cross(projected_point - v0, edge1), np.cross(edge0, edge1)) / det
+    # beta = np.dot(np.cross(edge0, projected_point - v0), np.cross(edge0, edge1)) / det
+
+    alpha = 1.0 - beta - gamma
     
     return np.array([alpha, beta, gamma])
+
+"""
+Function to help remove half of items from a list of length 2^n, starting with user-defined elements to remove and then randomly selecting the rest.
+
+Inputs: 
+- n (int)
+- user_removed_indices: list of (int) - must be within range 2^n. Indices of user-defined list elements to remove.
+- seed (int). Seed for random number generator to ensure repeatability.
+
+Outputs:
+- final_indices. List of (int), length 2^(n-1) contining indices to retain. 
+"""
+def remove_half_indices(n, user_removed_indices, seed=42):
+    # Calculate the initial range of indices
+    total_indices = int(2**n)
+    
+    # Create the full list of indices
+    all_indices = list(range(total_indices))
+    
+    # Remove the indices provided by the user
+    remaining_indices = [index for index in all_indices if index not in user_removed_indices]
+    
+    # Set the seed for the random number generator to ensure repeatability
+    random.seed(seed)
+    
+    # Calculate the number of indices to remove
+    num_indices_to_remove = len(remaining_indices) - int(2**(n-1))
+    
+    # Randomly remove 'num_indices_to_remove' indices
+    random.shuffle(remaining_indices)
+    final_indices = remaining_indices[num_indices_to_remove:]
+    
+    return final_indices
+
+
+def find_false_indices(boolean_list):
+    return [i for i, value in enumerate(boolean_list) if not value]
