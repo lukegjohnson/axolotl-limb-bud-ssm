@@ -58,6 +58,7 @@ extend_shape_ids = json_data["extend_shapes"]
 # select base filenames from list
 base_mesh_files = [file_name for file_name in mesh_files for shape_id
                     in base_shape_ids if shape_id in file_name]
+all_mesh_files = base_mesh_files
 
 # Add base_ids to all ids list
 all_shape_ids.extend(base_shape_ids)
@@ -72,11 +73,12 @@ for i in range(len(extend_shape_ids)):
     
     # Add extend ids to all ids list
     all_shape_ids.extend(extend_shape_ids["batch_" + str(i)])
+    all_mesh_files.extend(extend_mesh_files[i])
 
 # Create mesh list based on ordered shape_ids
 mesh_list = [] 
-all_mesh_files = [file_name for file_name in mesh_files for shape_id
-                    in all_shape_ids if shape_id in file_name]
+# all_mesh_files = [file_name for file_name in mesh_files for shape_id
+#                     in all_shape_ids if shape_id in file_name]
 
 for mesh_filename in all_mesh_files:
     # Get mesh
@@ -180,79 +182,6 @@ if not os.path.exists(status_directory + '/base_done.txt'):
     print("\nOpening studio to display initial model. \nClose studio to continue running the use case.\n")
     analyze_cmd = ('ShapeWorksStudio ' + spreadsheet_file).split()
     subprocess.check_call(analyze_cmd)
-
-# Identify bad particles
-particles_directory = output_directory + "BASE_particles/"
-particles_files = [file_name for file_name in glob.glob(particles_directory + '*local.particles')
-    for shape_id in base_shape_ids if shape_id in file_name]
-
-# Sort transforms into batches
-base_mesh_list = []
-for i in range(len(all_mesh_files)):
-    if all_mesh_files[i] in base_mesh_files:
-        base_mesh_list.append(mesh_list[i])
-
-normals_list = compute_particle_normals(particles_files, base_mesh_list)
-angular_deviations = evaluate_particle_normals(normals_list)
-
-good_particles = threshold_particle_normals(angular_deviations, 30)
-print(f"Number of bad particles at 30 degrees: {512 - np.sum(good_particles)}")
-
-while np.sum(good_particles) < 512:
-    # TODO remove hard-coding
-
-    # Create temp landmarks directory
-    temp_landmarks_directory = output_directory + "BASE_landmarks_temp/"
-    if not os.path.exists(temp_landmarks_directory):
-        os.makedirs(temp_landmarks_directory)
-
-    # Select indices of landmarks to include in temp landmarks files
-    # Using default random seed of 42
-    temp_landmarks_indices = remove_half_indices(math.log2(512), find_false_indices(good_particles))
-
-    for particles_file in particles_files:
-        particles = np.loadtxt(particles_file)
-
-        temp_landmarks = np.array(particles[temp_landmarks_indices, :])
-
-        np.savetxt(temp_landmarks_directory + os.path.basename(particles_file), temp_landmarks)
-
-    spreadsheet_file = output_directory + "/BASE.swproj"
-
-    project = sw.Project()
-    project.load(spreadsheet_file)
-
-    subjects = project.get_subjects()
-    for i in range(len(subjects)):
-        landmarks_file = temp_landmarks_directory + os.path.basename(particles_files[i])
-        rel_landmarks_file = sw.utils.get_relative_paths(
-            [os.getcwd() + "/" + landmarks_file], output_directory)
-        subjects[i].set_landmarks_filenames(rel_landmarks_file)
-
-    project.set_subjects(subjects)
-
-    parameters = project.get_parameters("optimize")
-    parameters.set("use_landmarks", sw.Variant(True))
-
-    project.set_parameters("optimize", parameters)
-    project.save(spreadsheet_file)
-
-    # Run optimization
-    optimize_cmd = ('shapeworks optimize --progress --name ' + spreadsheet_file).split()
-    print(optimize_cmd)
-    subprocess.check_call(optimize_cmd)
-
-    normals_list = compute_particle_normals(particles_files, base_mesh_list)
-    angular_deviations = evaluate_particle_normals(normals_list)
-
-    good_particles = threshold_particle_normals(angular_deviations, 30)
-    print(f"Number of bad particles: {512 - np.sum(good_particles)}")
-
-    # Analyze initial model
-    print("\nOpening studio to display initial model. \nClose studio to continue running the use case.\n")
-    analyze_cmd = ('ShapeWorksStudio ' + spreadsheet_file).split()
-    subprocess.check_call(analyze_cmd)
-
 
 # """
 # Step 4: Incrementally optimize 
@@ -366,6 +295,94 @@ if not os.path.exists(status_directory + '/extend_done.txt'):
     
     # Create completion marker file
     open(status_directory + "/extend_done.txt", 'w').close()
+
+# Identify bad particles
+particles_directory = output_directory + "FINAL_particles/"
+particles_files = []
+for i in range(len(all_mesh_files)):
+    particles_files.append(particles_directory + os.path.basename(all_mesh_files[i]).replace('.stl', '_local.particles'))
+
+# particles_files = [file_name for file_name in sorted(glob.glob(particles_directory + '*local.particles'))
+#     for shape_id in all_shape_ids if shape_id in file_name]
+
+# # Sort transforms into batches
+# base_mesh_list = []
+# for i in range(len(all_mesh_files)):
+#     if all_mesh_files[i] in base_mesh_files:
+#         base_mesh_list.append(mesh_list[i])
+
+normals_list = compute_particle_normals(particles_files, mesh_list)
+angular_deviations = evaluate_particle_normals(normals_list)
+
+good_particles = threshold_particle_normals(angular_deviations, 30)
+print(f"Number of bad particles at 30 degrees: {512 - np.sum(good_particles)}")
+
+while np.sum(good_particles) < 512:
+    # TODO remove hard-coding
+
+    # Create temp landmarks directory
+    temp_landmarks_directory = output_directory + "FINAL_landmarks_temp/"
+    if not os.path.exists(temp_landmarks_directory):
+        os.makedirs(temp_landmarks_directory)
+
+    # Select indices of landmarks to include in temp landmarks files
+    # Using default random seed of 42
+    temp_landmarks_indices = remove_half_indices(math.log2(512), find_false_indices(good_particles))
+
+    for particles_file in particles_files:
+        particles = np.loadtxt(particles_file)
+
+        temp_landmarks = np.array(particles[temp_landmarks_indices, :])
+
+        np.savetxt(temp_landmarks_directory + os.path.basename(particles_file), temp_landmarks)
+
+    # landmarks_files = [file_name for file_name in sorted(glob.glob(temp_landmarks_directory + '*local.particles'))
+    #     for shape_id in all_shape_ids if shape_id in file_name]
+
+    landmarks_files = []
+    for i in range(len(all_mesh_files)):
+        landmarks_files.append(temp_landmarks_directory + os.path.basename(all_mesh_files[i]).replace(".stl", "_local.particles"))
+
+    spreadsheet_file = output_directory + "/FINAL.swproj"
+
+    project = sw.Project()
+    project.load(spreadsheet_file)
+
+    subjects = project.get_subjects()
+    for i in range(len(subjects)):
+        rel_landmarks_file = sw.utils.get_relative_paths(
+            [os.getcwd() + "/" + landmarks_files[i]], output_directory)
+        subjects[i].set_landmarks_filenames(rel_landmarks_file)
+
+    project.set_subjects(subjects)
+
+    parameters = project.get_parameters("optimize")
+    parameters.set("use_landmarks", sw.Variant(True))
+
+    project.set_parameters("optimize", parameters)
+    project.save(spreadsheet_file)
+
+    # Open model to check particles before optimization
+    print("\nOpening studio to display final model. \nClose studio to continue running the use case.\n")
+    analyze_cmd = ('ShapeWorksStudio ' + spreadsheet_file).split()
+    subprocess.check_call(analyze_cmd)
+
+    # Run optimization
+    optimize_cmd = ('shapeworks optimize --progress --name ' + spreadsheet_file).split()
+    print(optimize_cmd)
+    subprocess.check_call(optimize_cmd)
+
+    normals_list = compute_particle_normals(particles_files, mesh_list)
+    angular_deviations = evaluate_particle_normals(normals_list)
+
+    good_particles = threshold_particle_normals(angular_deviations, 30)
+    print(f"Number of bad particles: {512 - np.sum(good_particles)}")
+
+    # Analyze initial model
+    print("\nOpening studio to display final model. \nClose studio to continue running the use case.\n")
+    analyze_cmd = ('ShapeWorksStudio ' + spreadsheet_file).split()
+    subprocess.check_call(analyze_cmd)
+
 
 # """
 # Step 5: Find mean shape particles and surface from final model
