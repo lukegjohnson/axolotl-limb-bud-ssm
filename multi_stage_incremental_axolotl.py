@@ -11,7 +11,8 @@ import re
 
 import DeepSSMUtils.run_utils as run_utils
 from utils import find_mean_shape, find_mean_shape_world, extract_rotation_around_z, compute_median_shape, find_closest_shape
-from utils import compute_particle_normals, evaluate_particle_normals, threshold_particle_normals, remove_half_indices, find_false_indices
+from utils import compute_particle_normals, evaluate_particle_normals_flipped, threshold_particle_normals, remove_half_indices_random, remove_half_indices_closest
+from utils import find_false_indices, find_true_indices
 
 print("\nStep 0. Groom meshes w/ alignment around Z axis")
 """
@@ -58,7 +59,8 @@ extend_shape_ids = json_data["extend_shapes"]
 # select base filenames from list
 base_mesh_files = [file_name for file_name in mesh_files for shape_id
                     in base_shape_ids if shape_id in file_name]
-all_mesh_files = base_mesh_files
+all_mesh_files = []
+all_mesh_files.extend(base_mesh_files)
 
 # Add base_ids to all ids list
 all_shape_ids.extend(base_shape_ids)
@@ -97,13 +99,21 @@ ref_mesh.copy().write(output_directory + 'reference_' + ref_name + '.stl')
 # create transforms
 transforms = [] 
 for mesh in mesh_list:
-    # compute rigid transformation
-    transform = mesh.createTransform(ref_mesh, sw.Mesh.AlignmentType.Rigid, 100)
+    # # compute rigid transformation
+    # transform = mesh.createTransform(ref_mesh, sw.Mesh.AlignmentType.Rigid, 100)
 
-    # Extract rotation around z-axis from alignment transform
-    alignment_transform = run_utils.convert_transform_to_numpy(transform)
+    # # Extract rotation around z-axis from alignment transform
+    # alignment_transform = run_utils.convert_transform_to_numpy(transform)
 
-    final_transform = extract_rotation_around_z(alignment_transform)
+    # final_transform = extract_rotation_around_z(alignment_transform)
+
+    # NO TRANSFORM - return identity
+    final_transform = np.array([
+        [1, 0, 0, 0],
+        [0, 1, 0, 0],
+        [0, 0, 1, 0],
+        [0, 0, 0, 1]
+    ])
 
     # apply transform
     transforms.append(final_transform)
@@ -296,38 +306,38 @@ if not os.path.exists(status_directory + '/extend_done.txt'):
     # Create completion marker file
     open(status_directory + "/extend_done.txt", 'w').close()
 
-# Identify bad particles
-particles_directory = output_directory + "FINAL_particles/"
-particles_files = []
-for i in range(len(all_mesh_files)):
-    particles_files.append(particles_directory + os.path.basename(all_mesh_files[i]).replace('.stl', '_local.particles'))
+# """
+# Step 5: Postprocess model by removing flipped particles
+# """
 
-# particles_files = [file_name for file_name in sorted(glob.glob(particles_directory + '*local.particles'))
-#     for shape_id in all_shape_ids if shape_id in file_name]
+if not os.path.exists(status_directory + '/postprocess_done.txt'):
+    # Identify bad particles
+    particles_directory = output_directory + "FINAL_particles/"
+    particles_files = []
+    for i in range(len(all_mesh_files)):
+        particles_files.append(particles_directory + os.path.basename(all_mesh_files[i]).replace('.stl', '_local.particles'))
 
-# # Sort transforms into batches
-# base_mesh_list = []
-# for i in range(len(all_mesh_files)):
-#     if all_mesh_files[i] in base_mesh_files:
-#         base_mesh_list.append(mesh_list[i])
+    # particles_files = [file_name for file_name in sorted(glob.glob(particles_directory + '*local.particles'))
+    #     for shape_id in all_shape_ids if shape_id in file_name]
 
-normals_list = compute_particle_normals(particles_files, mesh_list)
-angular_deviations = evaluate_particle_normals(normals_list)
+    normals_list = compute_particle_normals(particles_files, mesh_list)
+    # angular_deviations = evaluate_particle_normals(normals_list)
 
-good_particles = threshold_particle_normals(angular_deviations, 30)
-print(f"Number of bad particles at 30 degrees: {512 - np.sum(good_particles)}")
+    flipped_particles = evaluate_particle_normals_flipped(normals_list, threshold_angle=120)
 
-while np.sum(good_particles) < 512:
-    # TODO remove hard-coding
+    # good_particles = threshold_particle_normals(angular_deviations, degree_threshold)
+    print(f"Number of flipped particles at 120 degrees: {np.sum(flipped_particles)}")
 
     # Create temp landmarks directory
-    temp_landmarks_directory = output_directory + "FINAL_landmarks_temp/"
+    temp_landmarks_directory = output_directory + "POSTPROCESS_landmarks_temp/"
     if not os.path.exists(temp_landmarks_directory):
         os.makedirs(temp_landmarks_directory)
 
+    # Find world average particles
+    find_mean_shape_world(particles_directory, all_shape_ids)
+
     # Select indices of landmarks to include in temp landmarks files
-    # Using default random seed of 42
-    temp_landmarks_indices = remove_half_indices(math.log2(512), find_false_indices(good_particles))
+    temp_landmarks_indices = remove_half_indices_closest(math.log2(512), find_true_indices(flipped_particles), particles_directory + 'world_mean_shape.particles',num_neighbors=5)
 
     for particles_file in particles_files:
         particles = np.loadtxt(particles_file)
@@ -343,10 +353,10 @@ while np.sum(good_particles) < 512:
     for i in range(len(all_mesh_files)):
         landmarks_files.append(temp_landmarks_directory + os.path.basename(all_mesh_files[i]).replace(".stl", "_local.particles"))
 
-    spreadsheet_file = output_directory + "/FINAL.swproj"
+    spreadsheet_file = output_directory + "/POSTPROCESS.swproj"
 
     project = sw.Project()
-    project.load(spreadsheet_file)
+    project.load(output_directory + "/FINAL.swproj")
 
     subjects = project.get_subjects()
     for i in range(len(subjects)):
@@ -358,40 +368,38 @@ while np.sum(good_particles) < 512:
 
     parameters = project.get_parameters("optimize")
     parameters.set("use_landmarks", sw.Variant(True))
+    parameters.set("number_of_particles", sw.Variant(256))
+    parameters.set("optimization_iterations", sw.Variant(5000))
 
     project.set_parameters("optimize", parameters)
     project.save(spreadsheet_file)
 
-    # Open model to check particles before optimization
-    print("\nOpening studio to display final model. \nClose studio to continue running the use case.\n")
-    analyze_cmd = ('ShapeWorksStudio ' + spreadsheet_file).split()
-    subprocess.check_call(analyze_cmd)
+    # # Open model to check particles before optimization
+    # print("\nOpening studio to display final model. \nClose studio to continue running the use case.\n")
+    # analyze_cmd = ('ShapeWorksStudio ' + spreadsheet_file).split()
+    # subprocess.check_call(analyze_cmd)
 
     # Run optimization
     optimize_cmd = ('shapeworks optimize --progress --name ' + spreadsheet_file).split()
     print(optimize_cmd)
     subprocess.check_call(optimize_cmd)
 
-    normals_list = compute_particle_normals(particles_files, mesh_list)
-    angular_deviations = evaluate_particle_normals(normals_list)
-
-    good_particles = threshold_particle_normals(angular_deviations, 30)
-    print(f"Number of bad particles: {512 - np.sum(good_particles)}")
-
-    # Analyze initial model
-    print("\nOpening studio to display final model. \nClose studio to continue running the use case.\n")
+    # Analyze postprocessed model
+    print("\nOpening studio to display postprocessed model. \nClose studio to continue running the use case.\n")
     analyze_cmd = ('ShapeWorksStudio ' + spreadsheet_file).split()
     subprocess.check_call(analyze_cmd)
 
+    # Create completion marker file
+    open(status_directory + "/postprocess_done.txt", 'w').close()
 
 # """
 # Step 5: Find mean shape particles and surface from final model
 # """
-print("\nStep 5: Find mean shape particles and surface from final model")
+print("\nStep 6: Find mean shape particles and surface from final model")
 
 if not os.path.exists(status_directory + '/save_done.txt'):
 
-    shape_model_dir = output_directory + 'FINAL_particles/'
+    shape_model_dir = output_directory + 'POSTPROCESS_particles/'
     find_mean_shape(shape_model_dir, all_shape_ids)
     find_mean_shape_world(shape_model_dir, all_shape_ids)
 
@@ -399,12 +407,18 @@ if not os.path.exists(status_directory + '/save_done.txt'):
     # TODO for now using ref shape identified earlier but should change to closest
     # shape to mean.
     #local_particle_files = sorted(glob.glob(shape_model_dir + '*local.particles'))
-    local_particle_files = [file_name for file_name in glob.glob(shape_model_dir + '*local.particles')
-        for shape_id in all_shape_ids if shape_id in file_name]
+    local_particle_files = []
+    world_particle_files = []
+    for i in range(len(all_mesh_files)):
+        local_particle_files.append(shape_model_dir + os.path.basename(all_mesh_files[i]).replace('.stl', '_local.particles'))
+        world_particle_files.append(shape_model_dir + os.path.basename(all_mesh_files[i]).replace('.stl', '_world.particles'))
 
-    #world_particle_files = sorted(glob.glob(shape_model_dir+ '*world.particles'))
-    world_particle_files = [file_name for file_name in glob.glob(shape_model_dir + '*world.particles')
-        for shape_id in all_shape_ids if shape_id in file_name]
+    # local_particle_files = [file_name for file_name in glob.glob(shape_model_dir + '*local.particles')
+    #     for shape_id in all_shape_ids if shape_id in file_name]
+
+    # #world_particle_files = sorted(glob.glob(shape_model_dir+ '*world.particles'))
+    # world_particle_files = [file_name for file_name in glob.glob(shape_model_dir + '*world.particles')
+    #     for shape_id in all_shape_ids if shape_id in file_name]
 
     world_meanshape_file = shape_model_dir + "world_mean_shape.particles"
     #meanshape_file = output_directory + "meanshape_particles_studio.particles"
@@ -432,8 +446,8 @@ if not os.path.exists(status_directory + '/save_done.txt'):
     warper.generateWarp(median_mesh, median_particles)
 
     mean_mesh = warper.buildMesh(meanshape_particles)
-    mean_mesh.copy().write(output_directory + 'FINAL_meanshape_test.vtk')
-    mean_mesh.copy().write(output_directory + 'FINAL_meanshape_test.stl')
+    mean_mesh.copy().write(output_directory + 'POSTPROCESS_meanshape_test.vtk')
+    mean_mesh.copy().write(output_directory + 'POSTPROCESS_meanshape_test.stl')
 
     # closest_index = find_closest_shape(world_meanshape_file, world_particle_files)
 
@@ -462,15 +476,15 @@ if not os.path.exists(status_directory + '/save_done.txt'):
     # mean_mesh.copy().write(output_directory + 'FINAL_meanshape_test.stl')
 
 
-    # Evaluate particle quality
-    normals_list = compute_particle_normals(local_particle_files, mesh_list)
-    angular_deviations = evaluate_particle_normals(normals_list)
+    # # Evaluate particle quality
+    # normals_list = compute_particle_normals(local_particle_files, mesh_list)
+    # angular_deviations = evaluate_particle_normals(normals_list)
 
-    good_particles_45 = threshold_particle_normals(angular_deviations, 45)
-    print(f"Number of bad particles with 45 degree threshold: {512 - np.sum(good_particles_45)}")
+    # good_particles_45 = threshold_particle_normals(angular_deviations, 45)
+    # print(f"Number of bad particles with 45 degree threshold: {512 - np.sum(good_particles_45)}")
 
-    good_particles_30 = threshold_particle_normals(angular_deviations, 30)
-    print(f"Number of bad particles with 30 degree threshold: {512 - np.sum(good_particles_30)}")
+    # good_particles_30 = threshold_particle_normals(angular_deviations, 30)
+    # print(f"Number of bad particles with 30 degree threshold: {512 - np.sum(good_particles_30)}")
 
     # Create completion marker file
     open(status_directory + "/save_done.txt", 'w').close()

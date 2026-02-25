@@ -487,6 +487,56 @@ def evaluate_particle_normals(normals_list):
     
     return result
 
+def evaluate_particle_normals_flipped(normals_list, threshold_angle=90):
+    """
+    Evaluate particle normals by computing pairwise angular deviations across shapes 
+    and designating a particle "flipped" if any normal pair deviates by more than 90 degrees.
+    
+    Args:
+        normals_list: list of numpy arrays, one per shape, (3*num_particles)
+                 containing normal coordinates at particle locations
+        threshold_angle (optional): minimum angle between normals to label particle as flipped.
+        
+    Returns:
+        numpy array of booleans (1*num_particles) indicating whether each particle is flipped.
+    """
+    num_shapes = len(normals_list)
+    num_particles = len(normals_list[0][:,0])
+    
+    result = np.zeros(num_particles)
+    result = result.astype(bool)
+    
+    # Compute angular deviations
+    for particle_idx in range(num_particles):
+
+        for i in range(num_shapes):
+
+            # Break out if flipped particle already found
+            if result[particle_idx] == True:
+                break
+
+            for j in range(i,num_shapes):
+
+                # Skip comparing same index
+                if i==j:
+                    continue
+
+                # Compute cosine of angle between particle normal in shape i and shape j
+                cos_appex = np.dot(normals_list[i][particle_idx], normals_list[j][particle_idx])
+
+                # Angle between two normals
+                angle = np.arccos(np.clip(cos_appex, -1.0, 1.0))
+
+                # Convert to degrees
+                angle *= 180.0 / np.pi
+
+                if angle > threshold_angle:
+                    # Assign particle as flipped and move to next particle
+                    result[particle_idx] = True
+                    break
+    
+    return result
+
 def threshold_particle_normals(angles, max_angle_degrees):
     """
     Threshold particle normals based on maximum allowed angle.
@@ -626,7 +676,7 @@ Inputs:
 Outputs:
 - final_indices. List of (int), length 2^(n-1) contining indices to retain. 
 """
-def remove_half_indices(n, user_removed_indices, seed=42):
+def remove_half_indices_random(n, user_removed_indices, seed=42):
     # Calculate the initial range of indices
     total_indices = int(2**n)
     
@@ -649,5 +699,51 @@ def remove_half_indices(n, user_removed_indices, seed=42):
     return final_indices
 
 
+"""
+Function to help remove half of items from a list of length 2^n, starting with user-defined elements to remove, then iteratively removing the particle with smallest average distance to its N closest neighbors in the meanshape.
+
+Inputs: 
+- n (int)
+- user_removed_indices: list of (int) - must be within range 2^n. Indices of user-defined list elements to remove.
+- meanshape_path: path to .particles file containing the meanshape
+- num_neighbors: int, default=3 - number of closest neighbors for distance calculation
+
+Outputs:
+- final_indices. List of (int), length 2^(n-1) containing indices to retain. 
+"""
+def remove_half_indices_closest(n, user_removed_indices, meanshape_path, num_neighbors=3):
+    meanshape = np.loadtxt(meanshape_path)
+    
+    total_indices = int(2**n)
+    
+    all_indices = list(range(total_indices))
+    
+    remaining_indices = [index for index in all_indices if index not in user_removed_indices]
+    
+    while len(remaining_indices) > int(2**(n-1)):
+        avg_distances = {}
+        
+        for idx in remaining_indices:
+            particle = meanshape[idx]
+            
+            distances = []
+            for other_idx in remaining_indices:
+                if other_idx != idx:
+                    dist = np.linalg.norm(particle - meanshape[other_idx])
+                    distances.append(dist)
+            
+            distances.sort()
+            avg_dist = np.mean(distances[:num_neighbors])
+            avg_distances[idx] = avg_dist
+        
+        idx_to_remove = min(avg_distances, key=avg_distances.get)
+        remaining_indices.remove(idx_to_remove)
+    
+    return remaining_indices
+
+
 def find_false_indices(boolean_list):
     return [i for i, value in enumerate(boolean_list) if not value]
+
+def find_true_indices(boolean_list):
+    return [i for i, value in enumerate(boolean_list) if value]

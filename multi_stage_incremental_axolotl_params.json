@@ -2,34 +2,49 @@
   "base_shapes": [
     "AER_Stage_47_FinalMesh",
     "Cartilage_Stage_47_FinalMesh",
-    "PI_Stage_47_FinalMesh"
+    "Meis_Hox_Stage_47_FinalMesh",
+    "PI_Stage_47_FinalMesh",
+    "Hoxd10_11_13_time_series_Stage_47_FinalMesh.stl"
   ],
   "extend_shapes": {
     "batch_0": [
       "AER_Stage_46_FinalMesh",
       "Cartilage_Stage_46_FinalMesh",
       "Cartilage2_Stage_46_FinalMesh",
-      "PI_Stage_46_FinalMesh"
+      "Meis_Hox_Stage_46_FinalMesh",
+      "PI_Stage_46_FinalMesh",
+      "Hoxd10_11_13_time_series_Stage_46_FinalMesh.stl",
+      "Shh_Grem1_Fgf8_time_series_Stage 46_FinalMesh.stl",
+      "Smo1_Gli3_Ptch1_time_series_Stage_46_FinalMesh.stl"
     ],
     "batch_1": [
-      "AER_Stage_45.5_FinalMesh",
-      "Cartilage_Stage_45.5_FinalMesh",
-      "Meis_Hox_Stage_45.5_FinalMesh",
-      "PI_Stage_45.5_FinalMesh"
+      "AER_Stage_45-5_FinalMesh",
+      "Cartilage_Stage_45-5_FinalMesh",
+      "Meis_Hox_Stage_45-5_FinalMesh",
+      "PI_Stage_45-5_FinalMesh",
+      "Hoxd10_11_13_time_series_Stage_45-5_FinalMesh.stl",
+      "Shh_Grem1_Fgf8_time_series_Stage 45-5_FinalMesh.stl",
+      "Smo1_Gli3_Ptch1_time_series_Stage_45-5_FinalMesh.stl"
     ],
     "batch_2": [
       "AER_Stage_45_FinalMesh",
       "Cartilage_Stage_45_FinalMesh",
       "Cartilage2_Stage_45_FinalMesh",
       "Meis_Hox_Stage_45_FinalMesh",
-      "PI_Stage_45_FinalMesh"
+      "PI_Stage_45_FinalMesh",
+      "Hoxd10_11_13_time_series_Stage_45_FinalMesh.stl",
+      "Shh_Grem1_Fgf8_time_series_Stage 45_FinalMesh.stl",
+      "Smo1_Gli3_Ptch1_time_series_Stage_45_FinalMesh.stl"
     ],
     "batch_3": [
       "AER_Stage_44_FinalMesh",
       "Cartilage_Stage_44_FinalMesh",
       "Cartilage2_Stage_44_FinalMesh",
       "Meis_Hox_Stage_44_FinalMesh",
-      "PI_Stage_44_FinalMesh"
+      "PI_Stage_44_FinalMesh",
+      "Hoxd10_11_13_time_series_Stage_44_FinalMesh.stl",
+      "Shh_Grem1_Fgf8_time_series_Stage 44_FinalMesh.stl",
+      "Smo1_Gli3_Ptch1_time_series_Stage_44_FinalMesh.stl"
     ]
   },
   "base_optimize_params": {
