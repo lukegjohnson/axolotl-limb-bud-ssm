@@ -10,9 +10,7 @@ import json
 import re
 
 import DeepSSMUtils.run_utils as run_utils
-from utils import find_mean_shape, find_mean_shape_world, extract_rotation_around_z, compute_median_shape, find_closest_shape
-from utils import compute_particle_normals, evaluate_particle_normals_flipped, threshold_particle_normals, remove_half_indices_random, remove_half_indices_closest
-from utils import find_false_indices, find_true_indices
+import utils as local_utils
 
 print("\nStep 0. Groom meshes w/ alignment around Z axis")
 """
@@ -56,9 +54,13 @@ extend_optimize_params = json_data["extend_optimize_params"]
 # nested dictionaries of extend shape IDs
 extend_shape_ids = json_data["extend_shapes"]
     
-# select base filenames from list
-base_mesh_files = [file_name for file_name in mesh_files for shape_id
-                    in base_shape_ids if shape_id in file_name]
+# select base filenames from list (preserve order of base_shape_ids)
+base_mesh_files = []
+for shape_id in base_shape_ids:
+    for file_name in mesh_files:
+        if shape_id in file_name:
+            base_mesh_files.append(file_name)
+            break
 all_mesh_files = []
 all_mesh_files.extend(base_mesh_files)
 
@@ -68,10 +70,15 @@ all_shape_ids.extend(base_shape_ids)
 extend_mesh_files = []
 extend_mesh_transforms = []
     
-# select extend filename from batches
+# select extend filenames from batches (preserve order of shape_ids)
 for i in range(len(extend_shape_ids)):
-    extend_mesh_files.append([file_name for file_name in mesh_files for shape_id
-                        in extend_shape_ids["batch_" + str(i)] if shape_id in file_name])
+    batch_mesh_files = []
+    for shape_id in extend_shape_ids["batch_" + str(i)]:
+        for file_name in mesh_files:
+            if shape_id in file_name:
+                batch_mesh_files.append(file_name)
+                break
+    extend_mesh_files.append(batch_mesh_files)
     
     # Add extend ids to all ids list
     all_shape_ids.extend(extend_shape_ids["batch_" + str(i)])
@@ -152,33 +159,18 @@ if not os.path.exists(status_directory + '/base_done.txt'):
         # delete directories there. 
         #shutil.rmtree(shape_model_dir)
 
-    # Set subjects
-    subjects = []
-        
-    for i in range(len(base_mesh_files)):
-        subject = sw.Subject()
-        subject.set_number_of_domains(number_domains)
-        rel_mesh_file = sw.utils.get_relative_paths(
-            [os.getcwd() + "/" + base_mesh_files[i]], output_directory)
-        subject.set_original_filenames(rel_mesh_file)
-        subject.set_groomed_filenames(rel_mesh_file)
-
-        transform = [ base_mesh_transforms[i].flatten() ]
-        subject.set_groomed_transforms(transform)
-
-        subjects.append(subject)
-
-    # Set project
-    project = sw.Project()
-    project.set_subjects(subjects)
-    parameters = sw.Parameters()
-
-    # Add param dictionary to spreadsheet
-    for key in base_optimize_params:
-        parameters.set(key, sw.Variant([base_optimize_params[key]]))
-    project.set_parameters("optimize", parameters)
-    spreadsheet_file = output_directory + "/BASE.swproj"
-    project.save(spreadsheet_file)
+    # Create project using setup_project
+    transforms_list = [base_mesh_transforms[i].flatten() for i in range(len(base_mesh_files))]
+    spreadsheet_file = local_utils.setup_project(
+        output_dir=output_directory,
+        mesh_files=base_mesh_files,
+        transforms=transforms_list,
+        particle_files=None,
+        optimize_params=base_optimize_params,
+        project_name="BASE.swproj",
+        number_domains=number_domains,
+        existing_project=None
+    )
 
     # Run optimization
     optimize_cmd = ('shapeworks optimize --progress --name ' + spreadsheet_file).split()
@@ -208,85 +200,35 @@ if not os.path.exists(status_directory + '/extend_done.txt'):
         # Update meanshape
         if i == 0:
             ids = base_shape_ids
+            prev_project_path = output_directory + "BASE.swproj"
         else:
             ids = extend_shape_ids["batch_" + str(i-1)]
+            prev_project_path = output_directory + "/EXTEND_" + str(i-1) + ".swproj"
             shape_model_dir = output_directory + 'EXTEND_' + str(i-1) + '_particles/'
 
-        find_mean_shape(shape_model_dir, ids)
+        local_utils.find_mean_shape(shape_model_dir, ids)
         mean_shape_path = shape_model_dir + '/local_mean_shape.particles'
-        # Set subjects
-        subjects = []
-        # Add base shapes
+
         for j in range(len(base_mesh_files)):
-            subject = sw.Subject()
-            subject.set_number_of_domains(number_domains)
-            rel_mesh_file = sw.utils.get_relative_paths(
-                [os.getcwd() + "/" + base_mesh_files[j]], output_directory)
-            subject.set_original_filenames(rel_mesh_file)
-            subject.set_groomed_filenames(rel_mesh_file)
-
-            transform = [ base_mesh_transforms[j].flatten() ]
-            subject.set_groomed_transforms(transform)
-
             particle_file = shape_model_dir + \
-                os.path.basename(rel_mesh_file[0]).replace(
-                    ".stl", "_local.particles")
-            rel_particle_file = sw.utils.get_relative_paths(
-                [os.getcwd() + "/" + particle_file],  output_directory)
-            subject.set_landmarks_filenames(rel_particle_file)
-            subjects.append(subject)
-        # Add in previous extend batches 
-        if i > 0:
-            for m in range(i):
-                for n in range(len(extend_mesh_files[m])):
-                    subject = sw.Subject()
-                    subject.set_number_of_domains(number_domains)
-                    rel_mesh_file = sw.utils.get_relative_paths(
-                        [os.getcwd() + "/" + extend_mesh_files[m][n]], output_directory)
-                    subject.set_original_filenames(rel_mesh_file)
-                    subject.set_groomed_filenames(rel_mesh_file)
-                    
-                    transform = [ extend_mesh_transforms[m][n].flatten() ]
-                    subject.set_groomed_transforms(transform)
+                os.path.basename(base_mesh_files[j]).replace(".stl", "_local.particles")
+        for m in range(i):
+            for n in range(len(extend_mesh_files[m])):
+                particle_file = shape_model_dir + \
+                    os.path.basename(extend_mesh_files[m][n]).replace(".stl", "_local.particles")
 
-                    particle_file = shape_model_dir + \
-                        os.path.basename(rel_mesh_file[0]).replace(
-                            ".stl", "_local.particles")
-                    rel_particle_file = sw.utils.get_relative_paths(
-                        [os.getcwd() + "/" + particle_file],  output_directory)
-                    subject.set_landmarks_filenames(rel_particle_file)
-                    subjects.append(subject)
-        # Add new shapes in current batch - intialize with meanshape
-        for k in range(len(extend_mesh_files[i])):
-            subject = sw.Subject()
-            subject.set_number_of_domains(number_domains)
-            rel_mesh_file = sw.utils.get_relative_paths(
-                [os.getcwd() + "/" + extend_mesh_files[i][k]], output_directory)
-            subject.set_original_filenames(rel_mesh_file)
-            subject.set_groomed_filenames(rel_mesh_file)
-
-            transform = [ extend_mesh_transforms[i][k].flatten() ]
-            subject.set_groomed_transforms(transform)
-
-            rel_particle_file = sw.utils.get_relative_paths(
-                [os.getcwd() + "/" + mean_shape_path],  output_directory)
-            subject.set_landmarks_filenames(rel_particle_file)
-            subjects.append(subject)
-        # Set project
-        project = sw.Project()
-        project.set_subjects(subjects)
-        parameters = sw.Parameters()
-        
-        # Update parameters for incremental optimization
-        for key in extend_optimize_params:
-            parameters.set(key, sw.Variant([extend_optimize_params[key]]))
-        project.set_parameters("optimize", parameters)
-
-        if i == len(extend_mesh_files)-1:
-            spreadsheet_file = output_directory + "FINAL.swproj"
-        else:
-            spreadsheet_file = output_directory + "/EXTEND_" + str(i) + ".swproj"
-        project.save(spreadsheet_file)
+        # Create project using setup_project
+        transforms_list = [extend_mesh_transforms[i][k].flatten() for k in range(len(extend_mesh_files[i]))]
+        spreadsheet_file = local_utils.setup_project(
+            output_dir=output_directory,
+            mesh_files=extend_mesh_files[i],
+            transforms=transforms_list,
+            landmark_files=mean_shape_path,
+            optimize_params=extend_optimize_params,
+            project_name="EXTEND_" + str(i) + ".swproj" if i < len(extend_mesh_files) - 1 else "FINAL.swproj",
+            number_domains=number_domains,
+            existing_project=prev_project_path
+        )
 
         # Run optimization
         optimize_cmd = ('shapeworks optimize --progress --name ' +
@@ -320,10 +262,10 @@ if not os.path.exists(status_directory + '/postprocess_done.txt'):
     # particles_files = [file_name for file_name in sorted(glob.glob(particles_directory + '*local.particles'))
     #     for shape_id in all_shape_ids if shape_id in file_name]
 
-    normals_list = compute_particle_normals(particles_files, mesh_list)
+    normals_list = local_utils.compute_particle_normals(particles_files, mesh_list)
     # angular_deviations = evaluate_particle_normals(normals_list)
 
-    flipped_particles = evaluate_particle_normals_flipped(normals_list, threshold_angle=120)
+    flipped_particles = local_utils.evaluate_particle_normals_flipped(normals_list, threshold_angle=120)
 
     # good_particles = threshold_particle_normals(angular_deviations, degree_threshold)
     print(f"Number of flipped particles at 120 degrees: {np.sum(flipped_particles)}")
@@ -334,10 +276,9 @@ if not os.path.exists(status_directory + '/postprocess_done.txt'):
         os.makedirs(temp_landmarks_directory)
 
     # Find world average particles
-    find_mean_shape_world(particles_directory, all_shape_ids)
+    local_utils.find_mean_shape_world(particles_directory, all_shape_ids)
 
-    # Select indices of landmarks to include in temp landmarks files
-    temp_landmarks_indices = remove_half_indices_closest(math.log2(512), find_true_indices(flipped_particles), particles_directory + 'world_mean_shape.particles',num_neighbors=5)
+    temp_landmarks_indices = local_utils.remove_half_indices_closest(math.log2(512), local_utils.find_true_indices(flipped_particles), particles_directory + 'world_mean_shape.particles',num_neighbors=5)
 
     for particles_file in particles_files:
         particles = np.loadtxt(particles_file)
@@ -400,8 +341,8 @@ print("\nStep 6: Find mean shape particles and surface from final model")
 if not os.path.exists(status_directory + '/save_done.txt'):
 
     shape_model_dir = output_directory + 'POSTPROCESS_particles/'
-    find_mean_shape(shape_model_dir, all_shape_ids)
-    find_mean_shape_world(shape_model_dir, all_shape_ids)
+    local_utils.find_mean_shape(shape_model_dir, all_shape_ids)
+    local_utils.find_mean_shape_world(shape_model_dir, all_shape_ids)
 
     # Find particles for reference shape
     # TODO for now using ref shape identified earlier but should change to closest
@@ -423,7 +364,7 @@ if not os.path.exists(status_directory + '/save_done.txt'):
     world_meanshape_file = shape_model_dir + "world_mean_shape.particles"
     #meanshape_file = output_directory + "meanshape_particles_studio.particles"
 
-    median_index = compute_median_shape(world_particle_files)
+    median_index = local_utils.compute_median_shape(world_particle_files)
 
     median_name = re.split(r'[\\/]', all_mesh_files[median_index])[-1].replace("_FinalMesh.stl", "")
 

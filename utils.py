@@ -15,19 +15,24 @@ def find_mean_shape(shapeModelDir, ids, outputDir=None):
     if os.path.exists(outputDir + 'local_mean_shape.particles'):
         os.remove(outputDir + 'local_mean_shape.particles')
     
-    fileList = sorted(glob.glob(shapeModelDir + '*local.particles'))
+    file_list = sorted(glob.glob(shapeModelDir + '*local.particles'))
 
-    selectFiles = [file_name for file_name in fileList for shape_id
-                    in ids if shape_id in file_name]
+    # select files preserving order of ids
+    selected_files = []
+    for shape_id in ids:
+        for file_name in file_list:
+            if shape_id in file_name:
+                selected_files.append(file_name)
+                break
 
-    for i in range(len(selectFiles)):
+    for i in range(len(selected_files)):
         if i == 0:
-            meanShape = np.loadtxt(selectFiles[i])
+            mean_shape = np.loadtxt(selected_files[i])
         else:
-            meanShape += np.loadtxt(selectFiles[i])
-    meanShape = meanShape / len(selectFiles)
-    nmMS = outputDir + 'local_mean_shape.particles'
-    np.savetxt(nmMS, meanShape)
+            mean_shape += np.loadtxt(selected_files[i])
+    mean_shape = mean_shape / len(selected_files)
+    output_file = outputDir + 'local_mean_shape.particles'
+    np.savetxt(output_file, mean_shape)
 
 def find_mean_shape_world(shapeModelDir, ids, outputDir=None):
 
@@ -39,19 +44,24 @@ def find_mean_shape_world(shapeModelDir, ids, outputDir=None):
     if os.path.exists(outputDir + 'world_mean_shape.particles'):
         os.remove(outputDir + 'world_mean_shape.particles')
     
-    fileList = sorted(glob.glob(shapeModelDir + '*world.particles'))
+    file_list = sorted(glob.glob(shapeModelDir + '*world.particles'))
 
-    selectFiles = [file_name for file_name in fileList for shape_id
-                    in ids if shape_id in file_name]
+    # select files preserving order of ids
+    selected_files = []
+    for shape_id in ids:
+        for file_name in file_list:
+            if shape_id in file_name:
+                selected_files.append(file_name)
+                break
 
-    for i in range(len(selectFiles)):
+    for i in range(len(selected_files)):
         if i == 0:
-            meanShape = np.loadtxt(selectFiles[i])
+            mean_shape = np.loadtxt(selected_files[i])
         else:
-            meanShape += np.loadtxt(selectFiles[i])
-    meanShape = meanShape / len(selectFiles)
-    nmMS = outputDir + 'world_mean_shape.particles'
-    np.savetxt(nmMS, meanShape)
+            mean_shape += np.loadtxt(selected_files[i])
+    mean_shape = mean_shape / len(selected_files)
+    output_file = outputDir + 'world_mean_shape.particles'
+    np.savetxt(output_file, mean_shape)
 
 def extract_rotation_around_z(T):
     z_rotation_angle = np.arctan2(T[1, 0], T[0, 0])
@@ -745,5 +755,156 @@ def remove_half_indices_closest(n, user_removed_indices, meanshape_path, num_nei
 def find_false_indices(boolean_list):
     return [i for i, value in enumerate(boolean_list) if not value]
 
+
 def find_true_indices(boolean_list):
     return [i for i, value in enumerate(boolean_list) if value]
+
+
+def setup_project(
+    output_dir,
+    mesh_files,
+    transforms=None,
+    landmark_files=None,
+    optimize_params=None,
+    project_name="project.swproj",
+    number_domains=1,
+    existing_project=None
+):
+    """
+    Create a ShapeWorks project with meshes, transforms, and particle initializations.
+    
+    Args:
+        output_dir: Directory to save project
+        mesh_files: List of new mesh file paths to add
+        transforms: Optional list of 4x4 transform matrices (flat) for new meshes
+        landmark_files: Optional list of particle file paths.
+                        - If list has 1 file: use directly as initialization
+                        - If list has multiple files: compute mean shape from them
+        optimize_params: Optional dict of optimization parameters
+        project_name: Name of output project file
+        number_domains: Number of domains per subject
+        existing_project: Optional path to existing .swproj to extend
+        
+    Returns:
+        str: Path to saved project file
+        
+    Behavior:
+        1. If existing_project provided:
+           - Load project, copy all subjects with existing transforms
+           - Get mean shape from its particles directory
+        2. Determine initialization particles:
+           - If landmark_files has 1 entry: use it directly
+           - If landmark_files has multiple entries: compute mean shape
+        3. Create new subjects from mesh_files:
+           - Apply corresponding transforms
+           - Initialize with mean shape particles
+        4. Save project to output_dir/project_name
+    """
+    os.makedirs(output_dir, exist_ok=True)
+    
+    subjects = []
+    
+    existing_optimize_params = None
+    # Handle existing project
+    if existing_project is not None:
+        existing = sw.Project()
+        existing.load(existing_project)
+        existing_subjects = existing.get_subjects()
+        existing_project_dir = os.path.dirname(existing_project)
+
+        existing_optimize_params = existing.get_parameters("optimize")
+
+        # Get number of domains from existing project
+        number_domains = existing.get_number_of_domains_per_subject()
+        
+        for existing_subject in existing_subjects:
+            new_subject = sw.Subject()
+            new_subject.set_number_of_domains(number_domains)
+            
+            orig_file = existing_subject.get_original_filenames()[0]
+            if orig_file:
+                abs_path = os.path.abspath(os.path.join(existing_project_dir, orig_file))
+                rel_path = sw.utils.get_relative_paths([abs_path], output_dir)[0]
+                new_subject.set_original_filenames([rel_path])
+            
+            groomed_file = existing_subject.get_groomed_filenames()[0]
+            if groomed_file:
+                abs_path = os.path.abspath(os.path.join(existing_project_dir, groomed_file))
+                rel_path = sw.utils.get_relative_paths([abs_path], output_dir)[0]
+                new_subject.set_groomed_filenames([rel_path])
+            
+            groomed_transforms = existing_subject.get_groomed_transforms()
+            if groomed_transforms:
+                new_subject.set_groomed_transforms(groomed_transforms)
+            
+            local_particles = existing_subject.get_local_particle_filenames()[0]
+            if local_particles:
+                abs_path = os.path.abspath(os.path.join(existing_project_dir, local_particles))
+                rel_path = sw.utils.get_relative_paths([abs_path], output_dir)[0]
+                new_subject.set_landmarks_filenames([rel_path])
+            
+            subjects.append(new_subject)
+    
+    init_particles = None
+    # Handle landmark_files for initialization
+    if landmark_files is not None and len(landmark_files) > 0:
+        if len(landmark_files[0]) == 1:
+            # Single character returned so list likely only contains a single path
+            init_particles = landmark_files
+        else:
+            # Full string returned so list likely contains multiple file paths
+            mean_shape = None
+            for i, pf in enumerate(landmark_files):
+                particles = np.loadtxt(pf)
+                if mean_shape is None:
+                    mean_shape = particles
+                else:
+                    mean_shape = mean_shape + particles
+            mean_shape = mean_shape / len(landmark_files)
+            
+            temp_mean_path = os.path.join(output_dir, "temp_mean_shape.particles")
+            np.savetxt(temp_mean_path, mean_shape)
+            init_particles = temp_mean_path
+    
+    # Create new subjects for mesh_files
+    if transforms is None:
+        transforms = [None] * len(mesh_files)
+    
+    for i, mesh_file in enumerate(mesh_files):
+        subject = sw.Subject()
+        subject.set_number_of_domains(number_domains)
+        
+        rel_mesh = sw.utils.get_relative_paths([os.getcwd() + "/" + mesh_file], output_dir)[0]
+        subject.set_original_filenames([rel_mesh])
+        subject.set_groomed_filenames([rel_mesh])
+        
+        if transforms[i] is not None:
+            subject.set_groomed_transforms([transforms[i].flatten()])
+        
+        if init_particles is not None:
+            rel_particles = sw.utils.get_relative_paths([os.getcwd() + "/" + init_particles], output_dir)[0]
+            subject.set_local_particle_filenames([rel_particles])
+            subject.set_world_particle_filenames([rel_particles])
+            subject.set_landmarks_filenames([rel_particles])
+        
+        subjects.append(subject)
+    
+    # Create and save project
+    project = sw.Project()
+    project.set_subjects(subjects)
+    
+    if optimize_params is not None:
+
+        if existing_optimize_params is not None:
+            parameters = existing_optimize_params
+        else:
+            parameters = sw.Parameters()
+
+        for key, value in optimize_params.items():
+            parameters.set(key, sw.Variant([value]))
+        project.set_parameters("optimize", parameters)
+    
+    project_file = os.path.join(output_dir, project_name)
+    project.save(project_file)
+    
+    return project_file
