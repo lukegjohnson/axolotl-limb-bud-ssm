@@ -165,11 +165,12 @@ if not os.path.exists(status_directory + '/base_done.txt'):
         output_dir=output_directory,
         mesh_files=base_mesh_files,
         transforms=transforms_list,
-        particle_files=None,
+        landmark_files=None,
         optimize_params=base_optimize_params,
         project_name="BASE.swproj",
         number_domains=number_domains,
-        existing_project=None
+        existing_project=None,
+        new_group_name = json_data["group_names"]["base_shapes"]
     )
 
     # Run optimization
@@ -227,7 +228,8 @@ if not os.path.exists(status_directory + '/extend_done.txt'):
             optimize_params=extend_optimize_params,
             project_name="EXTEND_" + str(i) + ".swproj" if i < len(extend_mesh_files) - 1 else "FINAL.swproj",
             number_domains=number_domains,
-            existing_project=prev_project_path
+            existing_project=prev_project_path,
+            new_group_name=json_data["group_names"]["extend_shapes"][f"batch_{str(i)}"]
         )
 
         # Run optimization
@@ -380,13 +382,15 @@ if not os.path.exists(status_directory + '/save_done.txt'):
     median_particles = np.loadtxt(median_particle_file)
     meanshape_particles = np.loadtxt(world_meanshape_file)
 
-    # Create mesh warper object
-    warper = sw.MeshWarper()
+    # # Create mesh warper object
+    # warper = sw.MeshWarper()
 
-    # Load reference mesh and reference particle set
-    warper.generateWarp(median_mesh, median_particles)
+    # # Load reference mesh and reference particle set
+    # warper.generateWarp(median_mesh, median_particles)
 
-    mean_mesh = warper.buildMesh(meanshape_particles)
+    # mean_mesh = warper.buildMesh(meanshape_particles)
+
+    mean_mesh = local_utils.morph_mesh(median_mesh, median_particles, meanshape_particles)
     mean_mesh.copy().write(output_directory + 'POSTPROCESS_meanshape_test.vtk')
     mean_mesh.copy().write(output_directory + 'POSTPROCESS_meanshape_test.stl')
 

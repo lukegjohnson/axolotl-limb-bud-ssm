@@ -47,6 +47,15 @@
       "Smo1_Gli3_Ptch1_time_series_Stage_44_FinalMesh.stl"
     ]
   },
+  "group_names": {
+    "base_shapes" : "Stage_47",
+    "extend_shapes" : {
+      "batch_0" : "Stage_46",
+      "batch_1" : "Stage_45-5",
+      "batch_2" : "Stage_45",
+      "batch_3" : "Stage_44"
+    }
+  },
   "base_optimize_params": {
     "ending_regularization": 3600,
     "geodesic_cache_multiplier": 0,
