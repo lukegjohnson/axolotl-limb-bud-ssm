@@ -5,9 +5,7 @@ import shapeworks as sw
 import random
 import math
 
-def find_mean_shape(shapeModelDir, ids, outputDir=None):
-
-    # shapeModelDir = 'C:/Users/Joe/Desktop/Perthes/FINAL final model/BASE_particles'
+def find_mean_shape(shapeModelDir, ids, outputDir=None, suffix="local"):
 
     if outputDir is None:
         outputDir = shapeModelDir
@@ -15,13 +13,14 @@ def find_mean_shape(shapeModelDir, ids, outputDir=None):
     if os.path.exists(outputDir + 'local_mean_shape.particles'):
         os.remove(outputDir + 'local_mean_shape.particles')
     
-    file_list = sorted(glob.glob(shapeModelDir + '*local.particles'))
+    file_list = sorted(glob.glob(shapeModelDir + '*_' + suffix + '.particles'))
 
     # select files preserving order of ids
     selected_files = []
     for shape_id in ids:
         for file_name in file_list:
-            if shape_id in file_name:
+            base_name = os.path.basename(file_name).replace(f"_{suffix}.particles", "")
+            if base_name == str(shape_id):
                 selected_files.append(file_name)
                 break
 
@@ -31,37 +30,12 @@ def find_mean_shape(shapeModelDir, ids, outputDir=None):
         else:
             mean_shape += np.loadtxt(selected_files[i])
     mean_shape = mean_shape / len(selected_files)
-    output_file = outputDir + 'local_mean_shape.particles'
+    output_file = outputDir + suffix + '_mean_shape.particles'
     np.savetxt(output_file, mean_shape)
 
 def find_mean_shape_world(shapeModelDir, ids, outputDir=None):
 
-    # shapeModelDir = 'C:/Users/Joe/Desktop/Perthes/FINAL final model/BASE_particles'
-
-    if outputDir is None:
-        outputDir = shapeModelDir
-
-    if os.path.exists(outputDir + 'world_mean_shape.particles'):
-        os.remove(outputDir + 'world_mean_shape.particles')
-    
-    file_list = sorted(glob.glob(shapeModelDir + '*world.particles'))
-
-    # select files preserving order of ids
-    selected_files = []
-    for shape_id in ids:
-        for file_name in file_list:
-            if shape_id in file_name:
-                selected_files.append(file_name)
-                break
-
-    for i in range(len(selected_files)):
-        if i == 0:
-            mean_shape = np.loadtxt(selected_files[i])
-        else:
-            mean_shape += np.loadtxt(selected_files[i])
-    mean_shape = mean_shape / len(selected_files)
-    output_file = outputDir + 'world_mean_shape.particles'
-    np.savetxt(output_file, mean_shape)
+    find_mean_shape(shapeModelDir, ids, outputDir, suffix="world")
 
 def extract_rotation_around_z(T):
     z_rotation_angle = np.arctan2(T[1, 0], T[0, 0])

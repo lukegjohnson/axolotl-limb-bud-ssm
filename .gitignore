@@ -3,6 +3,7 @@ Data*
 .vs
 __pycache__
 Output*
+Working*
 
 # Files to ignore
 Groomedreference.vtk

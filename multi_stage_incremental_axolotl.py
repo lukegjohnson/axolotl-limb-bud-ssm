@@ -12,21 +12,25 @@ import re
 import DeepSSMUtils.run_utils as run_utils
 import utils as local_utils
 
-print("\nStep 0. Groom meshes w/ alignment around Z axis")
+print("\nStep 1. Load data and sort into batches")
 """
-Step 0: ROTATE AROUND Z AXIS TO ALIGN LIMB BUD DIRECTION
+Step 1: ACQUIRE AND SORT DATA
 
 """
 dataset_name = "multi_stage_incremental_axolotl"
 input_directory = "Data/"
-output_directory = "Output/" + dataset_name + "/"
+output_directory = "Working/"
 status_directory = output_directory + "status/"
+meshes_directory = output_directory + "meshes/"
 
 if not os.path.exists(output_directory):
     os.makedirs(output_directory)
 
 if not os.path.exists(status_directory):
     os.makedirs(status_directory)
+
+if not os.path.exists(meshes_directory):
+    os.makedirs(meshes_directory)
         
 # Read JSON parameters
 with open("multi_stage_incremental_axolotl_params.json") as json_file:
@@ -34,17 +38,9 @@ with open("multi_stage_incremental_axolotl_params.json") as json_file:
     #print(json_data)
 
 # Select mesh files
-mesh_files = sorted(glob.glob(input_directory + "*_FinalMesh.stl"))  # This gets used a lot later
+input_mesh_files = sorted(glob.glob(input_directory + "*.stl"))  # This gets used a lot later
     
 number_domains = 1
-
-subjects = []
-    
-print("\nStep 1. Sort data into batches")
-"""
-Step 1: ACQUIRE AND SORT DATA
-
-"""
 
 all_shape_ids = []
 base_shape_ids = json_data["base_shapes"]
@@ -53,41 +49,41 @@ extend_optimize_params = json_data["extend_optimize_params"]
 
 # nested dictionaries of extend shape IDs
 extend_shape_ids = json_data["extend_shapes"]
+
+# Populate list of all shape ids and indices of base and extend groups
+all_shape_ids.extend(base_shape_ids)
+base_indices = range(len(base_shape_ids))
+extend_indices = []
+for i in range(len(extend_shape_ids)):
+    start_idx = len(all_shape_ids)
+    all_shape_ids.extend(extend_shape_ids["batch_" + str(i)])
+    extend_indices.append(range(start_idx, len(all_shape_ids)))
+
+## Copy input mesh files into output directory with index-based names
+# Delete files in meshes directory if they exist.
+old_mesh_files = glob.glob(meshes_directory + '*')    
+for f in old_mesh_files:
+    os.remove(f)
+
+# Copy input mesh files to meshes directory.
+all_mesh_files = []
+for i, shape_id in enumerate(all_shape_ids):
+    for input_file_name in input_mesh_files:
+        if shape_id in input_file_name:
+            new_file_name = meshes_directory + str(i) + '.stl'
+            shutil.copyfile(input_file_name, new_file_name)
+            all_mesh_files.append(new_file_name)
     
 # select base filenames from list (preserve order of base_shape_ids)
-base_mesh_files = []
-for shape_id in base_shape_ids:
-    for file_name in mesh_files:
-        if shape_id in file_name:
-            base_mesh_files.append(file_name)
-            break
-all_mesh_files = []
-all_mesh_files.extend(base_mesh_files)
+base_mesh_files = [all_mesh_files[i] for i in base_indices]
 
-# Add base_ids to all ids list
-all_shape_ids.extend(base_shape_ids)
-
+# select extend filenames from batch lists (preserve order of shape_ids)
 extend_mesh_files = []
-extend_mesh_transforms = []
-    
-# select extend filenames from batches (preserve order of shape_ids)
 for i in range(len(extend_shape_ids)):
-    batch_mesh_files = []
-    for shape_id in extend_shape_ids["batch_" + str(i)]:
-        for file_name in mesh_files:
-            if shape_id in file_name:
-                batch_mesh_files.append(file_name)
-                break
-    extend_mesh_files.append(batch_mesh_files)
-    
-    # Add extend ids to all ids list
-    all_shape_ids.extend(extend_shape_ids["batch_" + str(i)])
-    all_mesh_files.extend(extend_mesh_files[i])
+    extend_mesh_files.append([all_mesh_files[j] for j in extend_indices[i]])
 
 # Create mesh list based on ordered shape_ids
 mesh_list = [] 
-# all_mesh_files = [file_name for file_name in mesh_files for shape_id
-#                     in all_shape_ids if shape_id in file_name]
 
 for mesh_filename in all_mesh_files:
     # Get mesh
@@ -97,22 +93,15 @@ for mesh_filename in all_mesh_files:
 print("Finding reference mesh...")
 ref_index = sw.find_reference_mesh_index(mesh_list)
 
-ref_name = re.split(r'[\\/]', all_mesh_files[ref_index])[-1].replace("_FinalMesh.stl", "")
+ref_name = re.split(r'[\\/]', all_mesh_files[ref_index])[-1]
 # Make a copy of the reference mesh
 ref_mesh = mesh_list[ref_index]
-ref_mesh.copy().write(output_directory + 'reference_' + ref_name + '.vtk')
-ref_mesh.copy().write(output_directory + 'reference_' + ref_name + '.stl')
+ref_mesh.copy().write(output_directory + 'reference_' + ref_name)
 
 # create transforms
+# TODO - remove this because I'm just using identity now. 
 transforms = [] 
 for mesh in mesh_list:
-    # # compute rigid transformation
-    # transform = mesh.createTransform(ref_mesh, sw.Mesh.AlignmentType.Rigid, 100)
-
-    # # Extract rotation around z-axis from alignment transform
-    # alignment_transform = run_utils.convert_transform_to_numpy(transform)
-
-    # final_transform = extract_rotation_around_z(alignment_transform)
 
     # NO TRANSFORM - return identity
     final_transform = np.array([
@@ -126,26 +115,21 @@ for mesh in mesh_list:
     transforms.append(final_transform)
 
 # Sort transforms into batches
-base_mesh_transforms = []
-for i in range(len(all_mesh_files)):
-    if all_mesh_files[i] in base_mesh_files:
-        base_mesh_transforms.append(transforms[i])
+base_mesh_transforms = [transforms[i] for i in base_indices]
 
+extend_mesh_transforms = []
 for i in range(len(extend_shape_ids)):
-    extend_mesh_transforms.append([])
-    for j in range(len(all_mesh_files)):
-        if all_mesh_files[j] in extend_mesh_files[i]:
-            extend_mesh_transforms[i].append(transforms[j])
+    extend_mesh_transforms.append([transforms[j] for j in extend_indices[i]])
 
 shape_model_dir = output_directory + 'BASE_particles/'
 
 """
-Step 3: Base optimization
+Step 2: Base optimization
 Next we create a base shape model by optimizing on the first batch
 For more details on the plethora of parameters for shapeworks please refer 
 to: http://sciinstitute.github.io/ShapeWorks/workflow/optimize.html
 """
-print("\nStep 3: Optimize particles on initial shapes")
+print("\nStep 2: Optimize particles on initial shapes")
 # Create project spreadsheet
 
 if not os.path.exists(status_directory + '/base_done.txt'):
@@ -187,27 +171,29 @@ if not os.path.exists(status_directory + '/base_done.txt'):
     subprocess.check_call(analyze_cmd)
 
 # """
-# Step 4: Incrementally optimize 
+# Step 3: Incrementally optimize 
 # Next we incrementally add meshes in optimization using the previous shape model to
 # initialize particles. The mean particles are used as initalization for new shapes.
 # """
-print("\nStep 4: Incremental optimization")
+print("\nStep 3: Incremental optimization")
 
 if not os.path.exists(status_directory + '/extend_done.txt'):
 
     for i in range(len(extend_mesh_files)):    
 
+        print(f"\n ---> Optimizing incremental batch {i+1} of {len(extend_mesh_files)}")
+
         # Run optimization on complete dataset
         # Update meanshape
         if i == 0:
-            ids = base_shape_ids
+            idxs = list(base_indices)
             prev_project_path = output_directory + "BASE.swproj"
         else:
-            ids = extend_shape_ids["batch_" + str(i-1)]
+            idxs = list(extend_indices[i-1])
             prev_project_path = output_directory + "/EXTEND_" + str(i-1) + ".swproj"
             shape_model_dir = output_directory + 'EXTEND_' + str(i-1) + '_particles/'
 
-        local_utils.find_mean_shape(shape_model_dir, ids)
+        local_utils.find_mean_shape(shape_model_dir, idxs)
         mean_shape_path = shape_model_dir + '/local_mean_shape.particles'
 
         for j in range(len(base_mesh_files)):
@@ -226,7 +212,7 @@ if not os.path.exists(status_directory + '/extend_done.txt'):
             transforms=transforms_list,
             landmark_files=mean_shape_path,
             optimize_params=extend_optimize_params,
-            project_name="EXTEND_" + str(i) + ".swproj" if i < len(extend_mesh_files) - 1 else "FINAL.swproj",
+            project_name="EXTEND_" + str(i) + ".swproj", # if i < len(extend_mesh_files) - 1 else "FINAL.swproj",
             number_domains=number_domains,
             existing_project=prev_project_path,
             new_group_name=json_data["group_names"]["extend_shapes"][f"batch_{str(i)}"]
@@ -239,11 +225,11 @@ if not os.path.exists(status_directory + '/extend_done.txt'):
 
 
         """
-        Step 5: ANALYZE - open in studio
+        ANALYZE - open in studio
         For more information about the analysis step, see:
         # http://sciinstitute.github.io/ShapeWorks/workflow/analyze.html
         """
-        print("\nStep 5. Analysis - Launch ShapeWorksStudio")
+        print("\nAnalysis - Launch ShapeWorksStudio")
         analyze_cmd = ('ShapeWorksStudio ' + spreadsheet_file).split()
         subprocess.check_call(analyze_cmd)
     
@@ -256,7 +242,7 @@ if not os.path.exists(status_directory + '/extend_done.txt'):
 
 if not os.path.exists(status_directory + '/postprocess_done.txt'):
     # Identify bad particles
-    particles_directory = output_directory + "FINAL_particles/"
+    particles_directory = output_directory + f"EXTEND_{len(extend_mesh_files)-1}_particles/"
     particles_files = []
     for i in range(len(all_mesh_files)):
         particles_files.append(particles_directory + os.path.basename(all_mesh_files[i]).replace('.stl', '_local.particles'))
@@ -299,7 +285,7 @@ if not os.path.exists(status_directory + '/postprocess_done.txt'):
     spreadsheet_file = output_directory + "/POSTPROCESS.swproj"
 
     project = sw.Project()
-    project.load(output_directory + "/FINAL.swproj")
+    project.load(output_directory + f"/EXTEND_{len(extend_mesh_files)-1}.swproj")
 
     subjects = project.get_subjects()
     for i in range(len(subjects)):
@@ -317,11 +303,6 @@ if not os.path.exists(status_directory + '/postprocess_done.txt'):
     project.set_parameters("optimize", parameters)
     project.save(spreadsheet_file)
 
-    # # Open model to check particles before optimization
-    # print("\nOpening studio to display final model. \nClose studio to continue running the use case.\n")
-    # analyze_cmd = ('ShapeWorksStudio ' + spreadsheet_file).split()
-    # subprocess.check_call(analyze_cmd)
-
     # Run optimization
     optimize_cmd = ('shapeworks optimize --progress --name ' + spreadsheet_file).split()
     print(optimize_cmd)
@@ -336,9 +317,9 @@ if not os.path.exists(status_directory + '/postprocess_done.txt'):
     open(status_directory + "/postprocess_done.txt", 'w').close()
 
 # """
-# Step 5: Find mean shape particles and surface from final model
+# Step 6: Find mean shape particles and surface from postprocessed model
 # """
-print("\nStep 6: Find mean shape particles and surface from final model")
+print("\nStep 6: Find mean shape particles and surface from postprocessed model")
 
 if not os.path.exists(status_directory + '/save_done.txt'):
 
@@ -356,15 +337,7 @@ if not os.path.exists(status_directory + '/save_done.txt'):
         local_particle_files.append(shape_model_dir + os.path.basename(all_mesh_files[i]).replace('.stl', '_local.particles'))
         world_particle_files.append(shape_model_dir + os.path.basename(all_mesh_files[i]).replace('.stl', '_world.particles'))
 
-    # local_particle_files = [file_name for file_name in glob.glob(shape_model_dir + '*local.particles')
-    #     for shape_id in all_shape_ids if shape_id in file_name]
-
-    # #world_particle_files = sorted(glob.glob(shape_model_dir+ '*world.particles'))
-    # world_particle_files = [file_name for file_name in glob.glob(shape_model_dir + '*world.particles')
-    #     for shape_id in all_shape_ids if shape_id in file_name]
-
     world_meanshape_file = shape_model_dir + "world_mean_shape.particles"
-    #meanshape_file = output_directory + "meanshape_particles_studio.particles"
 
     median_index = local_utils.compute_median_shape(world_particle_files)
 
@@ -374,7 +347,6 @@ if not os.path.exists(status_directory + '/save_done.txt'):
 
     # Make a copy of the reference mesh
     median_mesh = mesh_list[median_index]
-    median_mesh.copy().write(output_directory + 'median_' + median_name + '.vtk')
     median_mesh.copy().write(output_directory + 'median_' + median_name + '.stl')
 
     median_particle_file = local_particle_files[median_index]
@@ -383,53 +355,8 @@ if not os.path.exists(status_directory + '/save_done.txt'):
     meanshape_particles = np.loadtxt(world_meanshape_file)
 
     # # Create mesh warper object
-    # warper = sw.MeshWarper()
-
-    # # Load reference mesh and reference particle set
-    # warper.generateWarp(median_mesh, median_particles)
-
-    # mean_mesh = warper.buildMesh(meanshape_particles)
-
     mean_mesh = local_utils.morph_mesh(median_mesh, median_particles, meanshape_particles)
-    mean_mesh.copy().write(output_directory + 'POSTPROCESS_meanshape_test.vtk')
     mean_mesh.copy().write(output_directory + 'POSTPROCESS_meanshape_test.stl')
-
-    # closest_index = find_closest_shape(world_meanshape_file, world_particle_files)
-
-    # closest_name = re.split(r'[\\/]', all_mesh_files[closest_index])[-1].replace("_FinalMesh.stl", "")
-
-    # print("Found closest shape: " + closest_name)
-
-    # # Make a copy of the reference mesh
-    # closest_mesh = mesh_list[closest_index]
-    # closest_mesh.copy().write(output_directory + 'closest_' + closest_name + '.vtk')
-    # closest_mesh.copy().write(output_directory + 'closest_' + closest_name + '.stl')
-
-    # closest_particle_file = local_particle_files[closest_index]
-
-    # closest_particles = np.loadtxt(closest_particle_file)
-    # meanshape_particles = np.loadtxt(world_meanshape_file)
-
-    # # Create mesh warper object
-    # warper = sw.MeshWarper()
-
-    # # Load reference mesh and reference particle set
-    # warper.generateWarp(closest_mesh, closest_particles)
-
-    # mean_mesh = warper.buildMesh(meanshape_particles)
-    # mean_mesh.copy().write(output_directory + 'FINAL_meanshape_test.vtk')
-    # mean_mesh.copy().write(output_directory + 'FINAL_meanshape_test.stl')
-
-
-    # # Evaluate particle quality
-    # normals_list = compute_particle_normals(local_particle_files, mesh_list)
-    # angular_deviations = evaluate_particle_normals(normals_list)
-
-    # good_particles_45 = threshold_particle_normals(angular_deviations, 45)
-    # print(f"Number of bad particles with 45 degree threshold: {512 - np.sum(good_particles_45)}")
-
-    # good_particles_30 = threshold_particle_normals(angular_deviations, 30)
-    # print(f"Number of bad particles with 30 degree threshold: {512 - np.sum(good_particles_30)}")
 
     # Create completion marker file
     open(status_directory + "/save_done.txt", 'w').close()
