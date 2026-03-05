@@ -768,7 +768,9 @@ def setup_project(
     optimize_params=None,
     project_name="project.swproj",
     number_domains=1,
-    existing_project=None
+    existing_project=None,
+    fixed_domains=False,
+    new_group_name=None
 ):
     """
     Create a ShapeWorks project with meshes, transforms, and particle initializations.
@@ -784,6 +786,9 @@ def setup_project(
         project_name: Name of output project file
         number_domains: Number of domains per subject
         existing_project: Optional path to existing .swproj to extend
+        fixed_domains: Whether to designate shapes with existing particle sets as "fixed" 
+            domains (particles won't change during optimization).
+        group_name: Optional group designation for newly-added shapes
         
     Returns:
         str: Path to saved project file
@@ -842,6 +847,28 @@ def setup_project(
                 abs_path = os.path.abspath(os.path.join(existing_project_dir, local_particles))
                 rel_path = sw.utils.get_relative_paths([abs_path], output_dir)[0]
                 new_subject.set_landmarks_filenames([rel_path])
+
+            group_name = existing_subject.get_group_value("ids")
+            if group_name:
+                new_subject.set_group_values({"ids": group_name})
+
+            if fixed_domains:
+                if local_particles:
+                    abs_path = os.path.abspath(os.path.join(existing_project_dir, local_particles))
+                    rel_path = sw.utils.get_relative_paths([abs_path], output_dir)[0]
+                    new_subject.set_local_particle_filenames([rel_path])
+                else:
+                    raise(Exception(f"Fixed domains require existing particle sets, but no local particles found for {existing_subject.get_display_name()}"))
+
+                world_particles = existing_subject.get_world_particle_filenames()[0]
+                if world_particles:
+                    abs_path = os.path.abspath(os.path.join(existing_project_dir, world_particles))
+                    rel_path = sw.utils.get_relative_paths([abs_path], output_dir)[0]
+                    new_subject.set_world_particle_filenames([rel_path])
+                else:
+                    raise(Exception(f"Fixed domains require existing particle sets, but no world particles found for {existing_subject.get_display_name()}"))
+
+                new_subject.set_fixed(True)
             
             subjects.append(new_subject)
     
@@ -886,6 +913,9 @@ def setup_project(
             subject.set_local_particle_filenames([rel_particles])
             subject.set_world_particle_filenames([rel_particles])
             subject.set_landmarks_filenames([rel_particles])
+
+        if new_group_name is not None:
+            subject.set_group_values({"ids":new_group_name})
         
         subjects.append(subject)
     
@@ -908,3 +938,40 @@ def setup_project(
     project.save(project_file)
     
     return project_file
+
+"""
+MORPH_MESH uses ShapeWorks MeshWarper object to warp an input mesh and particle set
+    to match the target particle set. The output is a mesh with the same # of vertices and 
+    face definitions as the input mesh. 
+
+Inputs: 
+    - input_mesh: ShapeWorks mesh object
+    - input_particles: Numpy array describing corresponding particles for input mesh
+    - target_particles: Numpy array with same shape as input_particles from which new mesh is generated
+
+Outputs:
+    - output_mesh: final warped mesh with extra vertices at particle locations removed.
+"""
+def morph_mesh(input_mesh, input_particles, target_particles):
+
+    # TODO evaluate inputs and check for same shape in input and target particles
+    warper = sw.MeshWarper()
+
+    warper.generateWarp(input_mesh, input_particles)
+
+    # this function results in a mesh with extra vertices appended at particle locations
+    warped_mesh = warper.buildMesh(target_particles)
+
+    warped_points = warped_mesh.points()
+    # Remove last N points where N is # landmarks (rows of input_particles)
+    number_landmarks = input_particles.shape[0]
+    number_warped_vertices = warped_points.shape[0]
+
+    output_points = warped_points[:number_warped_vertices - number_landmarks]
+
+    output_faces = input_mesh.faces()
+
+    output_mesh = sw.Mesh(output_points, output_faces)
+
+    return output_mesh
+

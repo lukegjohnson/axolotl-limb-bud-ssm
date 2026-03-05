@@ -5,7 +5,7 @@ Fixed Domains for Axolotl Limb Bud Statistical Shape Modeling
 =====================================================================
 
 This script applies fixed domains correspondence to new axolotl limb bud
-shapes using an existing shape model. It loads the FINAL.swproj project
+shapes using an existing shape model. It loads the POSTPROCESS.swproj project
 and fits new shapes from Data_fd using established particle correspondences.
 """
 import os
@@ -20,14 +20,14 @@ import shapeworks as sw
 from utils import find_mean_shape, find_mean_shape_world, extract_rotation_around_z, compute_median_shape, find_closest_shape
 import DeepSSMUtils.run_utils as run_utils
 
-def load_existing_project(final_swproj_path):
+def load_existing_project(existing_swproj_path):
     """
-    Load and parse the existing FINAL.swproj to extract parameters and subjects
+    Load and parse the existing POSTPROCESS.swproj to extract parameters and subjects
     """
-    print(f"Loading existing project from: {final_swproj_path}")
+    print(f"Loading existing project from: {existing_swproj_path}")
     
     project = sw.Project()
-    project.load(final_swproj_path)
+    project.load(existing_swproj_path)
 
     return project
 
@@ -49,10 +49,10 @@ def get_mean_shape_particles(source_project_dir):
     Get the mean shape particles from the existing project
     """
     # Check if mean shape exists
-    mean_shape_path = os.path.join(source_project_dir, "FINAL_particles")
+    mean_shape_path = os.path.join(source_project_dir, "POSTPROCESS_particles")
     
     if not os.path.exists(mean_shape_path):
-        print(f"FINAL_particles directory not found: {mean_shape_path}")
+        print(f"POSTPROCESS_particles directory not found: {mean_shape_path}")
         return None
     
     # Find mean shape file (look for local_mean_shape.particles or compute it)
@@ -308,7 +308,7 @@ def main():
     print("=== Axolotl Limb Bud Fixed Domains Workflow ===")
     
     # Define paths
-    source_project_path = "Output/multi_stage_incremental_axolotl/FINAL.swproj"
+    source_project_path = "Output/multi_stage_incremental_axolotl/POSTPROCESS.swproj"
     source_project_dir = os.path.dirname(source_project_path)
     data_fd_dir = "Data_fd"
     
