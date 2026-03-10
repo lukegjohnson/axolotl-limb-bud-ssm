@@ -4,8 +4,9 @@ import numpy as np
 import shapeworks as sw
 import random
 import math
+import shutil
 
-def find_mean_shape(shapeModelDir, ids, outputDir=None, suffix="local"):
+def find_mean_shape(shapeModelDir, ids, outputDir=None, suffix="local", fileName="local_mean_shape.particles"):
 
     if outputDir is None:
         outputDir = shapeModelDir
@@ -13,7 +14,7 @@ def find_mean_shape(shapeModelDir, ids, outputDir=None, suffix="local"):
     if os.path.exists(outputDir + 'local_mean_shape.particles'):
         os.remove(outputDir + 'local_mean_shape.particles')
     
-    file_list = sorted(glob.glob(shapeModelDir + '*_' + suffix + '.particles'))
+    file_list = sorted(glob.glob(shapeModelDir + '/*_' + suffix + '.particles'))
 
     # select files preserving order of ids
     selected_files = []
@@ -23,19 +24,19 @@ def find_mean_shape(shapeModelDir, ids, outputDir=None, suffix="local"):
             if base_name == str(shape_id):
                 selected_files.append(file_name)
                 break
-
+    
     for i in range(len(selected_files)):
         if i == 0:
             mean_shape = np.loadtxt(selected_files[i])
         else:
             mean_shape += np.loadtxt(selected_files[i])
     mean_shape = mean_shape / len(selected_files)
-    output_file = outputDir + suffix + '_mean_shape.particles'
+    output_file = outputDir + fileName
     np.savetxt(output_file, mean_shape)
 
-def find_mean_shape_world(shapeModelDir, ids, outputDir=None):
+def find_mean_shape_world(shapeModelDir, ids, outputDir=None, fileName="world_mean_shape.particles"):
 
-    find_mean_shape(shapeModelDir, ids, outputDir, suffix="world")
+    find_mean_shape(shapeModelDir, ids, outputDir, suffix="world", fileName=fileName)
 
 def extract_rotation_around_z(T):
     z_rotation_angle = np.arctan2(T[1, 0], T[0, 0])
@@ -743,6 +744,7 @@ def setup_project(
     project_name="project.swproj",
     number_domains=1,
     existing_project=None,
+    copy_files=False,
     fixed_domains=False,
     new_group_name=None
 ):
@@ -760,6 +762,9 @@ def setup_project(
         project_name: Name of output project file
         number_domains: Number of domains per subject
         existing_project: Optional path to existing .swproj to extend
+        copy_files: if existing_project is given, determines whether to direct the new project
+            to the original files or to copy them into the new project directory (using the 
+            same relative directory structure as the existing project)
         fixed_domains: Whether to designate shapes with existing particle sets as "fixed" 
             domains (particles won't change during optimization).
         group_name: Optional group designation for newly-added shapes
@@ -803,13 +808,33 @@ def setup_project(
             orig_file = existing_subject.get_original_filenames()[0]
             if orig_file:
                 abs_path = os.path.abspath(os.path.join(existing_project_dir, orig_file))
-                rel_path = sw.utils.get_relative_paths([abs_path], output_dir)[0]
+                if not copy_files:
+                    # Change relative path to point towards original file
+                    rel_path = sw.utils.get_relative_paths([abs_path], output_dir)[0]
+                else:
+                    # Copy original file to directory that matches original relative path
+                    copy_dir = output_dir + os.path.dirname(orig_file) + "/"
+                    os.makedirs(copy_dir, exist_ok=True)
+                    new_abs_path = os.path.abspath(os.path.join(copy_dir, os.path.basename(orig_file)))
+                    shutil.copyfile(abs_path, new_abs_path)
+                    rel_path = sw.utils.get_relative_paths([new_abs_path], output_dir)[0]
+
                 new_subject.set_original_filenames([rel_path])
             
             groomed_file = existing_subject.get_groomed_filenames()[0]
             if groomed_file:
                 abs_path = os.path.abspath(os.path.join(existing_project_dir, groomed_file))
-                rel_path = sw.utils.get_relative_paths([abs_path], output_dir)[0]
+                if not copy_files:
+                    # Change relative path to point towards original file
+                    rel_path = sw.utils.get_relative_paths([abs_path], output_dir)[0]
+                else:
+                    # Copy original file to directory that matches original relative path
+                    copy_dir = output_dir + os.path.dirname(groomed_file) + "/"
+                    os.makedirs(copy_dir, exist_ok=True)
+                    new_abs_path = os.path.abspath(os.path.join(copy_dir, os.path.basename(groomed_file)))
+                    shutil.copyfile(abs_path, new_abs_path)
+                    rel_path = sw.utils.get_relative_paths([new_abs_path], output_dir)[0]
+
                 new_subject.set_groomed_filenames([rel_path])
             
             groomed_transforms = existing_subject.get_groomed_transforms()
@@ -819,29 +844,48 @@ def setup_project(
             local_particles = existing_subject.get_local_particle_filenames()[0]
             if local_particles:
                 abs_path = os.path.abspath(os.path.join(existing_project_dir, local_particles))
-                rel_path = sw.utils.get_relative_paths([abs_path], output_dir)[0]
+                if not copy_files:
+                    # Change relative path to point towards original file
+                    rel_path = sw.utils.get_relative_paths([abs_path], output_dir)[0]
+                else:
+                    # Copy original file to directory that matches new project name
+                    copy_dir = output_dir + project_name.split(".")[0] + "_particles/"
+                    os.makedirs(copy_dir, exist_ok=True)
+                    new_abs_path = os.path.abspath(os.path.join(copy_dir, os.path.basename(local_particles)))
+                    shutil.copyfile(abs_path, new_abs_path)
+                    rel_path = sw.utils.get_relative_paths([new_abs_path], output_dir)[0]
+
                 new_subject.set_landmarks_filenames([rel_path])
+                new_subject.set_local_particle_filenames([rel_path])
+            else:
+                if fixed_domains:
+                    raise(Exception(f"Fixed domains require existing particle sets, but no local particles found for {existing_subject.get_display_name()}"))
+
+            world_particles = existing_subject.get_world_particle_filenames()[0]
+            if world_particles:
+                abs_path = os.path.abspath(os.path.join(existing_project_dir, world_particles))
+                if not copy_files:
+                    # Change relative path to point towards original file
+                    rel_path = sw.utils.get_relative_paths([abs_path], output_dir)[0]
+                else:
+                    # Copy original file to directory that matches new project name
+                    copy_dir = output_dir + project_name.split(".")[0] + "_particles/"
+                    os.makedirs(copy_dir, exist_ok=True)
+                    new_abs_path = os.path.abspath(os.path.join(copy_dir, os.path.basename(world_particles)))
+                    shutil.copyfile(abs_path, new_abs_path)
+                    rel_path = sw.utils.get_relative_paths([new_abs_path], output_dir)[0]
+                
+                new_subject.set_world_particle_filenames([rel_path])
+            else:
+                if fixed_domains:
+                    raise(Exception(f"Fixed domains require existing particle sets, but no world particles found for {existing_subject.get_display_name()}"))
+
 
             group_name = existing_subject.get_group_value("ids")
             if group_name:
                 new_subject.set_group_values({"ids": group_name})
 
             if fixed_domains:
-                if local_particles:
-                    abs_path = os.path.abspath(os.path.join(existing_project_dir, local_particles))
-                    rel_path = sw.utils.get_relative_paths([abs_path], output_dir)[0]
-                    new_subject.set_local_particle_filenames([rel_path])
-                else:
-                    raise(Exception(f"Fixed domains require existing particle sets, but no local particles found for {existing_subject.get_display_name()}"))
-
-                world_particles = existing_subject.get_world_particle_filenames()[0]
-                if world_particles:
-                    abs_path = os.path.abspath(os.path.join(existing_project_dir, world_particles))
-                    rel_path = sw.utils.get_relative_paths([abs_path], output_dir)[0]
-                    new_subject.set_world_particle_filenames([rel_path])
-                else:
-                    raise(Exception(f"Fixed domains require existing particle sets, but no world particles found for {existing_subject.get_display_name()}"))
-
                 new_subject.set_fixed(True)
             
             subjects.append(new_subject)
@@ -948,4 +992,67 @@ def morph_mesh(input_mesh, input_particles, target_particles):
     output_mesh = sw.Mesh(output_points, output_faces)
 
     return output_mesh
+
+"""
+SAVE_REFERENCE_AND_MEAN_MESHES uses sw.find_reference_mesh and MeshWarper to find
+    overall or group reference meshes, calculate a morph for the corresponding 
+    group mean mesh and save both with added vertices at particle locations. 
+
+Inputs: 
+    - project: Shapeworks project
+    - group_name (optional): subgroup to calculate from
+
+Outputs: void.
+"""
+def save_reference_and_mean_meshes(project, group_name=None):
+    subjects = project.get_subjects()
+    project_directory = os.path.abspath(project.get_project_path())
+
+    meshes = []
+    selected_subject_indices = []
+
+    for i, subject in enumerate(subjects):
+        if group_name is None or subject.get_group_value("ids") == group_name:
+
+            # Load original mesh file
+            mesh_file = subject.get_original_filenames()[0]
+            meshes.append(sw.Mesh(os.path.join(project_directory, mesh_file)))
+
+            selected_subject_indices.append(i)
+
+    # Find reference mesh and calculate morph for mean mesh
+    j = sw.find_reference_mesh_index(meshes)
+    ref_index = selected_subject_indices[j]
+
+    reference_mesh = sw.Mesh(os.path.join(project_directory, subjects[ref_index].get_original_filenames()[0]))
+    reference_particles_file = os.path.join(project_directory, subjects[ref_index].get_local_particle_filenames()[0])
+    reference_particles = np.loadtxt(reference_particles_file)
+
+    # Assign a string value to group name if None
+    if group_name == None:
+        group_name = "overall"
+
+    # Calculate local and world particles files for group
+    shape_model_dir = os.path.dirname(reference_particles_file) + "/"
+    find_mean_shape(shape_model_dir, selected_subject_indices, fileName=f"{group_name}_local_mean_shape.particles")
+    find_mean_shape_world(shape_model_dir, selected_subject_indices, fileName=f"{group_name}_world_mean_shape.particles")
+
+    mean_particles = np.loadtxt(shape_model_dir + f"{group_name}_local_mean_shape.particles")
+
+    # Warp mesh to same particles (to add vertices at particle locations) and to mean particles
+    # to create mean warped mesh.
+    warper = sw.MeshWarper()
+
+    warper.generateWarp(reference_mesh, reference_particles)
+
+    reference_mesh_added_vertices = warper.buildMesh(reference_particles)
+    mean_mesh = warper.buildMesh(mean_particles)
+
+    reference_mesh_added_vertices.copy().write(project_directory + f"/{group_name}_reference_{ref_index}.stl")
+    mean_mesh.copy().write(project_directory + f"/{group_name}_mean.stl")
+
+
+
+
+
 

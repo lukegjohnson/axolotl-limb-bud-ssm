@@ -4,6 +4,7 @@ Data*
 __pycache__
 Output*
 Working*
+Model*
 
 # Files to ignore
 Groomedreference.vtk

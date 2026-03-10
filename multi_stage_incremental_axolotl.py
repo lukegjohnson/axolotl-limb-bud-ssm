@@ -8,6 +8,7 @@ import shapeworks as sw
 #import ShapeCohortGen
 import json
 import re
+import datetime
 
 import DeepSSMUtils.run_utils as run_utils
 import utils as local_utils
@@ -47,6 +48,9 @@ base_shape_ids = json_data["base_shapes"]
 base_optimize_params = json_data["base_optimize_params"]
 extend_optimize_params = json_data["extend_optimize_params"]
 
+group_names = []
+group_names.append(json_data["group_names"]["base_shapes"])
+
 # nested dictionaries of extend shape IDs
 extend_shape_ids = json_data["extend_shapes"]
 
@@ -58,6 +62,9 @@ for i in range(len(extend_shape_ids)):
     start_idx = len(all_shape_ids)
     all_shape_ids.extend(extend_shape_ids["batch_" + str(i)])
     extend_indices.append(range(start_idx, len(all_shape_ids)))
+
+    group_names.append(json_data["group_names"]["extend_shapes"]["batch_" + str(i)])
+
 
 ## Copy input mesh files into output directory with index-based names
 # Delete files in meshes directory if they exist.
@@ -237,9 +244,9 @@ if not os.path.exists(status_directory + '/extend_done.txt'):
     open(status_directory + "/extend_done.txt", 'w').close()
 
 # """
-# Step 5: Postprocess model by removing flipped particles
+# Step 4: Postprocess model by removing flipped particles
 # """
-
+print("\nStep 4: Postprocessing")
 if not os.path.exists(status_directory + '/postprocess_done.txt'):
     # Identify bad particles
     particles_directory = output_directory + f"EXTEND_{len(extend_mesh_files)-1}_particles/"
@@ -264,7 +271,7 @@ if not os.path.exists(status_directory + '/postprocess_done.txt'):
         os.makedirs(temp_landmarks_directory)
 
     # Find world average particles
-    local_utils.find_mean_shape_world(particles_directory, all_shape_ids)
+    local_utils.find_mean_shape_world(particles_directory, range(len(all_shape_ids)))
 
     temp_landmarks_indices = local_utils.remove_half_indices_closest(math.log2(512), local_utils.find_true_indices(flipped_particles), particles_directory + 'world_mean_shape.particles',num_neighbors=5)
 
@@ -317,46 +324,71 @@ if not os.path.exists(status_directory + '/postprocess_done.txt'):
     open(status_directory + "/postprocess_done.txt", 'w').close()
 
 # """
-# Step 6: Find mean shape particles and surface from postprocessed model
+# Step 5: Save final model and reference shapes into portable directory
 # """
-print("\nStep 6: Find mean shape particles and surface from postprocessed model")
+print("\nStep 5: Save final model and reference shapes into portable directory")
 
 if not os.path.exists(status_directory + '/save_done.txt'):
+    
+    # Create portable save directory
+    timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M")
+    save_dir = f'Model_{timestamp}/'
 
-    shape_model_dir = output_directory + 'POSTPROCESS_particles/'
-    local_utils.find_mean_shape(shape_model_dir, all_shape_ids)
-    local_utils.find_mean_shape_world(shape_model_dir, all_shape_ids)
+    # use setup_project to save into portable folder
+    local_utils.setup_project(
+        output_dir = save_dir,
+        mesh_files = [],
+        project_name = f"{dataset_name}.swproj",
+        existing_project = output_directory + "POSTPROCESS.swproj",
+        copy_files=True
+    )
 
-    # Find particles for reference shape
-    # TODO for now using ref shape identified earlier but should change to closest
-    # shape to mean.
-    #local_particle_files = sorted(glob.glob(shape_model_dir + '*local.particles'))
-    local_particle_files = []
-    world_particle_files = []
-    for i in range(len(all_mesh_files)):
-        local_particle_files.append(shape_model_dir + os.path.basename(all_mesh_files[i]).replace('.stl', '_local.particles'))
-        world_particle_files.append(shape_model_dir + os.path.basename(all_mesh_files[i]).replace('.stl', '_world.particles'))
+    # Open newly-saved project
+    project = sw.Project()
+    project.load(save_dir + f"{dataset_name}.swproj")
 
-    world_meanshape_file = shape_model_dir + "world_mean_shape.particles"
+    # Calculate overall reference and mean shape
+    local_utils.save_reference_and_mean_meshes(project)
 
-    median_index = local_utils.compute_median_shape(world_particle_files)
+    # Calculate group reference and mean shapes
+    for group_name in group_names:
+        local_utils.save_reference_and_mean_meshes(project, group_name)
+    
+    # shape_model_dir = save_dir + dataset_name + '_particles/'
 
-    median_name = re.split(r'[\\/]', all_mesh_files[median_index])[-1].replace("_FinalMesh.stl", "")
+    # local_utils.find_mean_shape(shape_model_dir, all_shape_ids)
+    # local_utils.find_mean_shape_world(shape_model_dir, all_shape_ids)
 
-    print("Found median shape: " + median_name)
+    # # Find particles for reference shape
+    # # TODO for now using ref shape identified earlier but should change to closest
+    # # shape to mean.
+    # #local_particle_files = sorted(glob.glob(shape_model_dir + '*local.particles'))
+    # local_particle_files = []
+    # world_particle_files = []
+    # for i in range(len(all_mesh_files)):
+    #     local_particle_files.append(shape_model_dir + os.path.basename(all_mesh_files[i]).replace('.stl', '_local.particles'))
+    #     world_particle_files.append(shape_model_dir + os.path.basename(all_mesh_files[i]).replace('.stl', '_world.particles'))
 
-    # Make a copy of the reference mesh
-    median_mesh = mesh_list[median_index]
-    median_mesh.copy().write(output_directory + 'median_' + median_name + '.stl')
+    # world_meanshape_file = shape_model_dir + "world_mean_shape.particles"
 
-    median_particle_file = local_particle_files[median_index]
+    # median_index = local_utils.compute_median_shape(world_particle_files)
 
-    median_particles = np.loadtxt(median_particle_file)
-    meanshape_particles = np.loadtxt(world_meanshape_file)
+    # median_name = re.split(r'[\\/]', all_mesh_files[median_index])[-1].replace("_FinalMesh.stl", "")
 
-    # # Create mesh warper object
-    mean_mesh = local_utils.morph_mesh(median_mesh, median_particles, meanshape_particles)
-    mean_mesh.copy().write(output_directory + 'POSTPROCESS_meanshape_test.stl')
+    # print("Found median shape: " + median_name)
+
+    # # Make a copy of the reference mesh
+    # median_mesh = mesh_list[median_index]
+    # median_mesh.copy().write(output_directory + 'median_' + median_name + '.stl')
+
+    # median_particle_file = local_particle_files[median_index]
+
+    # median_particles = np.loadtxt(median_particle_file)
+    # meanshape_particles = np.loadtxt(world_meanshape_file)
+
+    # # # Create mesh warper object
+    # mean_mesh = local_utils.morph_mesh(median_mesh, median_particles, meanshape_particles)
+    # mean_mesh.copy().write(output_directory + 'POSTPROCESS_meanshape_test.stl')
 
     # Create completion marker file
     open(status_directory + "/save_done.txt", 'w').close()
