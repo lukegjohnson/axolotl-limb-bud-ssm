@@ -5,6 +5,8 @@ import shapeworks as sw
 import random
 import math
 import shutil
+from scipy.stats import zscore
+import trimesh # already a dependency for shapeworks so no need to install separately
 
 def find_mean_shape(shapeModelDir, ids, outputDir=None, suffix="local", fileName="local_mean_shape.particles"):
 
@@ -233,6 +235,173 @@ def find_closest_shape(test_particles_file, particles_files):
     print(f"Distance: {distances[closest_index]:.2f}")
     
     return closest_index
+
+def find_closest_shape_alt(test_particles_file, particles_files):
+    """
+    Find the closest shape in particles_files to the test_particles_file 
+    by computing L1-norm distances to all shapes. This version selects by
+    the maximum distance for any one particle, heavily punishing flips. 
+    
+    Parameters:
+    - test_particles_file (string): path to PARTICLES file
+    - particles_files (list): List of PARTICLES file paths
+    
+    Returns:
+    - int: Index of the file in particles_files with smallest average L1-norm distance (median shape)
+    
+    Raises:
+    - ValueError: If list is empty or contains invalid files
+    - FileNotFoundError: If any file doesn't exist
+    """
+    
+    if not particles_files:
+        raise ValueError("Empty list of particle files provided")
+    
+    if len(particles_files) == 1:
+        return 0
+    
+    n_files = len(particles_files)
+    distances = []
+
+    if not os.path.exists(test_particles_file):
+        raise FileNotFoundError(f"File not found: {test_particles_file}")
+
+    
+    test_data = np.loadtxt(test_particles_file)
+    reference_shape = test_data.shape
+    
+    print(f"Computing closest shape from {n_files} files...")
+    
+    # Load all particle data once for efficiency
+    particle_data = []
+    reference_shape = None
+    
+    for i, file_path in enumerate(particles_files):
+        if not os.path.exists(file_path):
+            raise FileNotFoundError(f"File not found: {file_path}")
+        
+        try:
+            data = np.loadtxt(file_path)
+            particle_data.append(data)
+            
+            # Validate shape consistency
+            if reference_shape is None:
+                reference_shape = data.shape
+            elif data.shape != reference_shape:
+                raise ValueError(f"File {file_path} has shape {data.shape}, expected {reference_shape}")
+                
+        except Exception as e:
+            raise ValueError(f"Error loading file {file_path}: {e}")
+    
+    # Compute average L1-norm distance for each file to all others
+    for i in range(n_files):
+        total_distance = 0.0
+
+        # Calculate L1-norm distance and record the max for any particle
+        abs_diff = np.abs(test_data - particle_data[i])
+        distance = np.max(np.sum(abs_diff, axis=1))
+
+        print(f"  File {i} ({os.path.basename(particles_files[i])}): distance = {distance:.2f}")
+        
+        distances.append(distance)
+    
+    # Find index of minimum average distance (median shape)
+    closest_index = np.argmin(distances)
+    
+    print(f"Closest shape: File {closest_index} ({os.path.basename(particles_files[closest_index])})")
+    print(f"Distance: {distances[closest_index]:.2f}")
+    
+    return closest_index
+
+def find_closest_shape_with_rigid_registration(test_particles_file, particles_files):
+    """
+    Find the closest shape in particles_files to the test_particles_file 
+    by computing L1-norm distances to all shapes after rigid registration (including
+    scaling)
+    
+    Parameters:
+    - test_particles_file (string): path to PARTICLES file
+    - particles_files (list): List of PARTICLES file paths
+    
+    Returns:
+    - int: Index of the file in particles_files with smallest average L1-norm distance (median shape)
+    
+    Raises:
+    - ValueError: If list is empty or contains invalid files
+    - FileNotFoundError: If any file doesn't exist
+    """
+    
+    if not particles_files:
+        raise ValueError("Empty list of particle files provided")
+    
+    if len(particles_files) == 1:
+        return 0
+    
+    n_files = len(particles_files)
+    distances = []
+
+    if not os.path.exists(test_particles_file):
+        raise FileNotFoundError(f"File not found: {test_particles_file}")
+
+    
+    test_data = np.loadtxt(test_particles_file)
+    reference_shape = test_data.shape
+    
+    print(f"Computing closest shape from {n_files} files...")
+    
+    # Load all particle data once for efficiency
+    particle_data = []
+    reference_shape = None
+    
+    for i, file_path in enumerate(particles_files):
+        if not os.path.exists(file_path):
+            raise FileNotFoundError(f"File not found: {file_path}")
+        
+        try:
+            data = np.loadtxt(file_path)
+            particle_data.append(data)
+            
+            # Validate shape consistency
+            if reference_shape is None:
+                reference_shape = data.shape
+            elif data.shape != reference_shape:
+                raise ValueError(f"File {file_path} has shape {data.shape}, expected {reference_shape}")
+                
+        except Exception as e:
+            raise ValueError(f"Error loading file {file_path}: {e}")
+    
+    # Compute average L1-norm distance for each file to all others
+    for i in range(n_files):
+        total_distance = 0.0
+
+        # Calculate procrustes transform from moving particles to test particles
+        transform = rigid_register_procrustes(particle_data[i], test_data)
+
+        # Convert particle_data[i] to homogeneous coordinates
+        homogeneous_coords = np.hstack((particle_data[i], np.ones((len(particle_data[i]), 1))))
+
+        # Apply the transformation matrix
+        transformed_particles = transform @ homogeneous_coords.T
+
+        # Remove the homogeneous coordinate column
+        transformed_particles = transformed_particles[:3, :].T
+
+        # Calculate L1-norm distance
+        abs_diff = np.abs(test_data - transformed_particles)
+        distance = np.sum(abs_diff)
+
+        print(f"  File {i} ({os.path.basename(particles_files[i])}): distance = {distance:.2f}")
+        
+        distances.append(distance)
+    
+    # Find index of minimum average distance (median shape)
+    closest_index = np.argmin(distances)
+    
+    print(f"Most similar shape: File {closest_index} ({os.path.basename(particles_files[closest_index])})")
+    print(f"Distance: {distances[closest_index]:.2f}")
+    
+    return closest_index
+
 
 # ============================================================================
 # Particle Normal Evaluation Functions
@@ -1010,6 +1179,7 @@ def save_reference_and_mean_meshes(project, group_name=None):
 
     meshes = []
     selected_subject_indices = []
+    local_particles_files = []
 
     for i, subject in enumerate(subjects):
         if group_name is None or subject.get_group_value("ids") == group_name:
@@ -1017,27 +1187,34 @@ def save_reference_and_mean_meshes(project, group_name=None):
             # Load original mesh file
             mesh_file = subject.get_original_filenames()[0]
             meshes.append(sw.Mesh(os.path.join(project_directory, mesh_file)))
+            local_particles_files.append(project_directory + "/" + subject.get_local_particle_filenames()[0])
 
             selected_subject_indices.append(i)
-
-    # Find reference mesh and calculate morph for mean mesh
-    j = sw.find_reference_mesh_index(meshes)
-    ref_index = selected_subject_indices[j]
-
-    reference_mesh = sw.Mesh(os.path.join(project_directory, subjects[ref_index].get_original_filenames()[0]))
-    reference_particles_file = os.path.join(project_directory, subjects[ref_index].get_local_particle_filenames()[0])
-    reference_particles = np.loadtxt(reference_particles_file)
 
     # Assign a string value to group name if None
     if group_name == None:
         group_name = "overall"
 
     # Calculate local and world particles files for group
-    shape_model_dir = os.path.dirname(reference_particles_file) + "/"
+    # TODO this will break if only one subject in the group (local_particles_files[0] will return first character)
+    shape_model_dir = os.path.dirname(local_particles_files[0]) + "/"
     find_mean_shape(shape_model_dir, selected_subject_indices, fileName=f"{group_name}_local_mean_shape.particles")
     find_mean_shape_world(shape_model_dir, selected_subject_indices, fileName=f"{group_name}_world_mean_shape.particles")
 
     mean_particles = np.loadtxt(shape_model_dir + f"{group_name}_local_mean_shape.particles")
+
+    # Find reference mesh and calculate morph for mean mesh
+    #j = sw.find_reference_mesh_index(meshes)
+    #j = find_closest_shape_alt(shape_model_dir + f"{group_name}_local_mean_shape.particles", local_particles_files)
+    #j = find_best_quality_morph(meshes, local_particles_files, mean_particles)
+    j = compute_median_shape(local_particles_files)
+    #j = find_median_morph(meshes, local_particles_files, mean_particles)
+    #j = find_closest_shape_with_rigid_registration(shape_model_dir + f"{group_name}_local_mean_shape.particles", local_particles_files)
+    ref_index = selected_subject_indices[j]
+
+    reference_mesh = sw.Mesh(os.path.join(project_directory, subjects[ref_index].get_original_filenames()[0]))
+    reference_particles_file = os.path.join(project_directory, subjects[ref_index].get_local_particle_filenames()[0])
+    reference_particles = np.loadtxt(reference_particles_file)
 
     # Warp mesh to same particles (to add vertices at particle locations) and to mean particles
     # to create mean warped mesh.
@@ -1050,6 +1227,210 @@ def save_reference_and_mean_meshes(project, group_name=None):
 
     reference_mesh_added_vertices.copy().write(project_directory + f"/{group_name}_reference_{ref_index}.stl")
     mean_mesh.copy().write(project_directory + f"/{group_name}_mean.stl")
+
+
+"""
+FIND_BEST_QUALITY_MORPH uses sw.MeshWarper class to warp a list of meshes and corresponding particles
+to a target particle set, scoring the quality of the morphs based on both the compactness (sphericity)
+of the morphed mesh 
+
+inputs: 
+    - mesh_list: list of shapeworks Mesh objects
+    - particle_file_list: list of string paths to PARTICLES files
+    - target_particles: a numpy array containing target particles to morph to.
+
+output:
+    - best_quality_index: index of the input mesh that produced the best quality morph
+"""
+def find_best_quality_morph(mesh_list, particles_file_list, target_particles):
+    # TODO error handling similar to find_closest_shape functions
+
+    areas = []
+    volumes = []
+    sphericities = []
+    # distances = []
+
+    print(f"Computing best morph from {len(mesh_list)} files...")
+    
+    for i, mesh in enumerate(mesh_list):
+        particles = np.loadtxt(particles_file_list[i])
+
+        warper = sw.MeshWarper()
+        warper.generateWarp(mesh, particles)
+
+        target_mesh = warper.buildMesh(target_particles)
+        area = get_surface_area(target_mesh)
+        areas.append(area)
+
+        print(f"  File {os.path.basename(particles_file_list[i])}:\n    Morphed surface area = {area:.2f}")
+
+        volume = get_volume(target_mesh)
+
+        print(f"    Morphed volume = {volume:.2f}")
+
+        # calculate sphericity (ratio of the surface area of a sphere with the same volume to the 
+        # mesh's surface area)
+        sphericity = ( np.pi ** (1/3) ) * ( ( 6 * volume ) ** (2/3) ) / area
+
+        print(f"    Sphericity = {sphericity:.4f}\n")
+
+        sphericities.append(sphericity)
+
+        # total_distance = 0.0
+        # for j, particles_file in enumerate(particles_file_list):
+
+        #     if i != j:
+        #         other_particles = np.loadtxt(particles_file_list[j])
+
+        #         # Calculate L1-norm distance
+        #         abs_diff = np.abs(other_particles - particles)
+        #         distance = np.sum(abs_diff)
+        #         total_distance += distance
+
+        # distance = total_distance / (len(particles_file_list) - 1)
+        # distances.append(distance)
+
+        # print(f"      Average distance to other particle sets = {distance:.2f}")
+
+    # area_z_scores = zscore(areas)
+    # distance_z_scores = zscore(distances)
+
+    # # Final score is negative sum (in both cases lower is better)
+    # total_scores = -area_z_scores - distance_z_scores
+
+    best_quality_index = np.argmax(sphericities)
+
+    print(f"Best quality morph: File {best_quality_index} ({os.path.basename(particles_file_list[best_quality_index])})")
+    #  print(f"Morph score: {total_scores[best_quality_index]:.2f}")
+
+    return best_quality_index
+
+def get_surface_area(mesh):
+    """
+    Calculate the surface area of a ShapeWorks Mesh object.
+
+    Args:
+        mesh (ShapeWorks Mesh object).
+
+    Returns:
+        float: The total surface area of the mesh.
+    """
+    total_area = 0.0
+
+    faces = mesh.faces()
+    points = mesh.points()
+
+    for face in faces:
+        # Extract vertices
+        v1, v2, v3 = np.array(points[face[0]]), np.array(points[face[1]]), np.array(points[face[2]])
+
+        # Calculate vectors representing two sides of the triangle
+        edge1 = v2 - v1
+        edge2 = v3 - v1
+
+        # Calculate the cross product of these two edges
+        cross_product = np.cross(edge1, edge2)
+
+        # The area of the triangle is half the magnitude of the cross product
+        area = 0.5 * np.linalg.norm(cross_product)
+        total_area += area
+
+    return total_area
+
+def get_volume(mesh):
+    """
+    Calculate the volume of a ShapeWorks Mesh object.
+
+    Args:
+        mesh (ShapeWorks Mesh object).
+
+    Returns:
+        float: The total volume of the mesh.
+    """
+    # Convert the ShapeWorks Mesh to a Trimesh object
+    trimesh_mesh = trimesh.Trimesh(vertices=mesh.points(), faces=mesh.faces())
+    
+    # Calculate and return the volume
+    return trimesh_mesh.volume
+
+
+"""
+FIND_MEDIAN_MORPH uses sw.MeshWarper class to warp a list of meshes and corresponding particles
+to a target particle set, selecting the median output based on sw.find_reference_mesh_index()
+
+inputs: 
+    - mesh_list: list of shapeworks Mesh objects
+    - particle_file_list: list of string paths to PARTICLES files
+    - target_particles: a numpy array containing target particles to morph to.
+
+output:
+    - best_quality_index: index of the input mesh that produced the best quality morph
+"""
+def find_median_morph(mesh_list, particles_file_list, target_particles):
+    # TODO error handling similar to find_closest_shape functions
+
+    morphed_meshes = []
+
+    print(f"Computing best morph from {len(mesh_list)} files...")
+    
+    for mesh, particles_file in zip(mesh_list, particles_file_list):
+        particles = np.loadtxt(particles_file)
+
+        warper = sw.MeshWarper()
+        warper.generateWarp(mesh, particles)
+
+        target_mesh = warper.buildMesh(target_particles)
+        morphed_meshes.append(target_mesh)
+
+        print(f"  Morphed {os.path.basename(particles_file)}")
+
+    median_index = sw.find_reference_mesh_index(morphed_meshes)
+
+    print(f"Median morph: File {median_index} ({os.path.basename(particles_file_list[median_index])})")
+
+    return median_index
+
+def rigid_register_procrustes(moving, fixed):
+    """
+    Rigidly register two sets of 3D coordinates "moving" and "fixed" using Procrustes.
+    
+    Parameters:
+    - moving: (N, 3) array of source points
+    - fixed: (N, 3) array of target points
+    
+    Returns:
+    - transform: (4, 4) transformation matrix that aligns moving to fixed
+    """
+    # Center the points
+    centroid_moving = np.mean(moving, axis=0)
+    centroid_fixed = np.mean(fixed, axis=0)
+    
+    moving_centered = moving - centroid_moving
+    fixed_centered = fixed - centroid_fixed
+    
+    # Compute the covariance matrix
+    H = np.dot(moving_centered.T, fixed_centered)
+    
+    # Singular Value Decomposition (SVD)
+    U, S, Vt = np.linalg.svd(H)
+    
+    # Ensure a right-handed rotation
+    R = np.dot(Vt.T, U.T)
+    
+    # Handle the reflection case
+    if np.linalg.det(R) < 0:
+        Vt[-1, :] *= -1
+        R = np.dot(Vt.T, U.T)
+    
+    # Compute the translation vector
+    t = centroid_fixed - np.dot(R, centroid_moving)
+    
+    # Construct the transformation matrix
+    transform = np.eye(4)
+    transform[:3, :3] = R
+    transform[:3, 3] = t
+    
+    return transform
 
 
 
