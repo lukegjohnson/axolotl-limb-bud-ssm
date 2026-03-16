@@ -17,7 +17,7 @@ from datetime import datetime
 import shapeworks as sw
 
 # Import utility functions from existing codebase
-from utils import find_mean_shape, find_mean_shape_world, extract_rotation_around_z, compute_median_shape, find_closest_shape
+from utils import find_mean_shape, find_mean_shape_world, extract_rotation_around_z, compute_median_shape, find_closest_shape, setup_project
 import DeepSSMUtils.run_utils as run_utils
 
 def load_existing_project(existing_swproj_path):
@@ -308,7 +308,7 @@ def main():
     print("=== Axolotl Limb Bud Fixed Domains Workflow ===")
     
     # Define paths
-    source_project_path = "Output/multi_stage_incremental_axolotl/POSTPROCESS.swproj"
+    source_project_path = "Model_20260310_1539/multi_stage_incremental_axolotl.swproj"
     source_project_dir = os.path.dirname(source_project_path)
     data_fd_dir = "Data_fd"
     
@@ -317,41 +317,54 @@ def main():
         print(f"Error: Source project not found: {source_project_path}")
         return
     
-    # Create output directory
-    output_dir, timestamp = create_output_directory()
-    project_location = output_dir
+    output_dir = "Output_fd/limb_bud_fixed_domains_" + datetime.now().strftime("%Y%m%d_%H%M") + "/"
+
+    # Set up fixed domains project
+    fixed_domains_project_path = setup_project(
+        output_dir,
+        sorted(glob.glob(data_fd_dir + '/*.stl')),
+        project_name = 'FD.swproj',
+        existing_project = source_project_path,
+        copy_files = True,
+        fixed_domains = True
+    )
+
+    # # Create output directory
+    # output_dir, timestamp = create_output_directory()
+    # project_location = output_dir
     
-    # Load existing project
-    existing_project = load_existing_project(source_project_path)
-    optimize_params = existing_project.get_parameters("optimize")
+    # # Load existing project
+    # existing_project = load_existing_project(source_project_path)
+    # optimize_params = existing_project.get_parameters("optimize")
     
-    # # Store source file path for relative path calculations
-    # project_data['_source_file'] = source_project_path
+    # # # Store source file path for relative path calculations
+    # # project_data['_source_file'] = source_project_path
     
-    # Get mean shape particles
-    mean_shape_particles = get_mean_shape_particles(source_project_dir)
+    # # Get mean shape particles
+    # mean_shape_particles = get_mean_shape_particles(source_project_dir)
     
-    # Copy fixed subjects
-    fixed_subjects = copy_fixed_subjects(existing_project, project_location)
+    # # Copy fixed subjects
+    # fixed_subjects = copy_fixed_subjects(existing_project, project_location)
     
-    # Setup new subjects
-    new_subjects = setup_new_subjects(data_fd_dir, mean_shape_particles, output_dir, project_location)
+    # # Setup new subjects
+    # new_subjects = setup_new_subjects(data_fd_dir, mean_shape_particles, output_dir, project_location)
     
-    if not new_subjects:
-        print("Warning: No new subjects found. Only fixed subjects will be included.")
+    # if not new_subjects:
+    #     print("Warning: No new subjects found. Only fixed subjects will be included.")
     
-    # Create project
-    project_file = create_project_with_fixed_domains(fixed_subjects, new_subjects, optimize_params, output_dir, timestamp)
+    # # Create project
+    # project_file = create_project_with_fixed_domains(fixed_subjects, new_subjects, optimize_params, output_dir, timestamp)
 
     current_project = sw.Project()
-    current_project.load(project_file)
+    # current_project.load(project_file)
+    current_project.load(fixed_domains_project_path)
 
-    align_new_shapes_to_reference(current_project, existing_project)
+    # align_new_shapes_to_reference(current_project, existing_project)
     
     # Run optimization
-    if run_optimization(project_file):
+    if run_optimization(fixed_domains_project_path):
         # Launch analysis
-        launch_analysis(project_file)
+        launch_analysis(fixed_domains_project_path)
         print(f"\nFixed domains workflow completed!")
         print(f"Results saved to: {output_dir}")
     else:
