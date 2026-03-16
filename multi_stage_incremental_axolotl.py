@@ -4,6 +4,7 @@ import math
 import shutil
 import subprocess
 import numpy as np
+import pandas as pd
 import shapeworks as sw
 #import ShapeCohortGen
 import json
@@ -353,42 +354,72 @@ if not os.path.exists(status_directory + '/save_done.txt'):
     # Calculate group reference and mean shapes
     for group_name in group_names:
         local_utils.save_reference_and_mean_meshes(project, group_name)
-    
-    # shape_model_dir = save_dir + dataset_name + '_particles/'
 
-    # local_utils.find_mean_shape(shape_model_dir, all_shape_ids)
-    # local_utils.find_mean_shape_world(shape_model_dir, all_shape_ids)
+    # Build mapping from shape index to (shape_id, group_name)
+    # Use all_shape_ids for shape IDs and project subjects for group names
+    subjects = project.get_subjects()
+    shape_groups = [subject.get_group_value("ids") for subject in subjects]
 
-    # # Find particles for reference shape
-    # # TODO for now using ref shape identified earlier but should change to closest
-    # # shape to mean.
-    # #local_particle_files = sorted(glob.glob(shape_model_dir + '*local.particles'))
-    # local_particle_files = []
-    # world_particle_files = []
-    # for i in range(len(all_mesh_files)):
-    #     local_particle_files.append(shape_model_dir + os.path.basename(all_mesh_files[i]).replace('.stl', '_local.particles'))
-    #     world_particle_files.append(shape_model_dir + os.path.basename(all_mesh_files[i]).replace('.stl', '_world.particles'))
+    # Write README.md
+    readme_content = f"""# {dataset_name}
 
-    # world_meanshape_file = shape_model_dir + "world_mean_shape.particles"
+## Project Description
+This ShapeWorks project contains a multi-stage incremental shape model built from axolotl limb bud data.
+The model was constructed incrementally across different developmental stages.
 
-    # median_index = local_utils.compute_median_shape(world_particle_files)
+## Directory Structure
+```
+{save_dir}
+├── {dataset_name}.swproj              # ShapeWorks project file
+├── {dataset_name}_particles/          # Particle files (*_local.particles, *_world.particles)
+├── meshes/                            # Mesh files (STL)
+├── overall_reference_X.stl           # Overall reference mesh
+├── overall_mean.stl                   # Overall mean shape mesh
+├── <GroupName>_reference_X.stl        # Group-specific reference meshes
+├── <GroupName>_mean.stl               # Group-specific mean shape meshes
+├── eigenvectors.csv                   # Eigenvectors of the shape model
+├── eigenvalues.csv                    # Eigenvalues of the shape model
+└── pca_scores.csv                     # PCA component scores for each shape
+```
 
-    # median_name = re.split(r'[\\/]', all_mesh_files[median_index])[-1].replace("_FinalMesh.stl", "")
+## Shape Index Mapping
 
-    # print("Found median shape: " + median_name)
+| Shape Index | Shape ID | Group Name |
+|-------------|----------|------------|
+"""
+    for idx, (shape_id, group_name) in enumerate(zip(all_shape_ids, shape_groups)):
+        readme_content += f"| {idx} | {shape_id} | {group_name} |\n"
 
-    # # Make a copy of the reference mesh
-    # median_mesh = mesh_list[median_index]
-    # median_mesh.copy().write(output_directory + 'median_' + median_name + '.stl')
+    with open(save_dir + "README.md", 'w', encoding='utf-8') as f:
+        f.write(readme_content)
 
-    # median_particle_file = local_particle_files[median_index]
+    # Calculate PCA and save to CSV files
+    project_directory = os.path.abspath(project.get_project_path())
+    world_point_files = []
+    for subject in subjects:
+        rel_path = subject.get_world_particle_filenames()[0]
+        world_point_files.append(os.path.join(project_directory, rel_path))
 
-    # median_particles = np.loadtxt(median_particle_file)
-    # meanshape_particles = np.loadtxt(world_meanshape_file)
+    particle_data = sw.ParticleSystem(world_point_files)
+    shape_statistics = sw.ParticleShapeStatistics()
+    shape_statistics.PCA(particleSystem=particle_data, domainsPerShape=1)
+    shape_statistics.principalComponentProjections()
 
-    # # # Create mesh warper object
-    # mean_mesh = local_utils.morph_mesh(median_mesh, median_particles, meanshape_particles)
-    # mean_mesh.copy().write(output_directory + 'POSTPROCESS_meanshape_test.stl')
+    eigenvectors = np.array(shape_statistics.eigenVectors())
+    eigenvalues = np.array(shape_statistics.eigenValues())
+    pca_loadings = shape_statistics.pcaLoadings()
+
+    num_components = eigenvalues.shape[0]
+    header = [f'p{i}' for i in range(num_components)]
+
+    pd.DataFrame(eigenvectors[:, ::-1], columns=header).to_csv(save_dir + "eigenvectors.csv", index=False, float_format='%.6f')
+
+    pd.DataFrame(eigenvalues[::-1].reshape(1, -1), columns=header).to_csv(save_dir + "eigenvalues.csv", index=False, float_format='%.6f')
+
+    shape_indices = np.arange(len(world_point_files))
+    pca_df = pd.DataFrame(pca_loadings, columns=header)
+    pca_df.insert(0, 'Shape index', shape_indices)
+    pca_df.to_csv(save_dir + "pca_scores.csv", index=False, float_format='%.6f')
 
     # Create completion marker file
     open(status_directory + "/save_done.txt", 'w').close()
