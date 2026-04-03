@@ -12,9 +12,11 @@ import os
 import glob
 import subprocess
 import argparse
+import shutil
 from datetime import datetime
 import shapeworks as sw
 import numpy as np
+import pandas as pd
 
 from utils import setup_project
 
@@ -125,6 +127,157 @@ def launch_analysis(project_file):
     
     return True
 
+def save_results(output_dir, source_model_dir, data_fd_dir):
+    """
+    Save PCA results and create README for fixed domains output.
+    
+    This function:
+    1. Computes PCA scores from the fixed domains model (all shapes)
+    2. Projects new shapes onto source model eigenvectors to get alternative PCA scores
+    3. Creates a README.md describing the output directory structure
+    
+    Parameters:
+    - output_dir: Directory containing the fixed domains project
+    - source_model_dir: Directory containing the source model
+    - data_fd_dir: Directory containing the new shapes for fixed domains
+    """
+    print("\n=== Saving results and computing PCA scores ===")
+    
+    project = sw.Project()
+    project_path = os.path.join(output_dir, "FD.swproj")
+    project.load(project_path)
+    
+    subjects = project.get_subjects()
+    project_directory = os.path.abspath(project.get_project_path())
+    
+    world_point_files = []
+    local_point_files = []
+    shape_names = []
+    
+    for subject in subjects:
+        rel_path = subject.get_world_particle_filenames()[0]
+        world_point_files.append(os.path.join(project_directory, rel_path))
+        local_point_files.append(os.path.join(project_directory, subject.get_local_particle_filenames()[0]))
+        shape_names.append(os.path.basename(subject.get_original_filenames()[0]))
+    
+    print(f"Total shapes in fixed domains model: {len(world_point_files)}")
+    
+    print("\n1. Computing PCA from fixed domains model...")
+    particle_data = sw.ParticleSystem(world_point_files)
+    shape_statistics = sw.ParticleShapeStatistics()
+    shape_statistics.PCA(particleSystem=particle_data, domainsPerShape=1)
+    shape_statistics.principalComponentProjections()
+    
+    eigenvectors_fd = np.array(shape_statistics.eigenVectors())[:, ::-1]
+    eigenvalues_fd = np.array(shape_statistics.eigenValues())[::-1]
+    pca_loadings_fd = shape_statistics.pcaLoadings()
+    
+    num_components = eigenvalues_fd.shape[0]
+    header = [f'p{i}' for i in range(num_components)]
+    
+    shape_indices = np.arange(len(world_point_files))
+    pca_df = pd.DataFrame(pca_loadings_fd, columns=header)
+    pca_df.insert(0, 'Shape index', shape_indices)
+    pca_df.insert(1, 'Shape name', shape_names)
+    pca_df.to_csv(os.path.join(output_dir, "pca_scores.csv"), index=False, float_format='%.6f')
+    print(f"  Saved pca_scores.csv with {num_components} components")
+    
+    print("\n2. Projecting all shapes onto source model eigenvectors...")
+    source_eigenvectors_path = os.path.join(source_model_dir, "eigenvectors.csv")
+    source_eigenvalues_path = os.path.join(source_model_dir, "eigenvalues.csv")
+    source_mean_path = os.path.join(source_model_dir, "multi_stage_incremental_axolotl_particles", "overall_world_mean_shape.particles")
+    
+    source_eigenvectors = pd.read_csv(source_eigenvectors_path).values
+    source_eigenvalues_df = pd.read_csv(source_eigenvalues_path)
+    source_eigenvalues = source_eigenvalues_df.values.flatten()
+    
+    source_mean = np.loadtxt(source_mean_path)
+    
+    num_source_components = source_eigenvectors.shape[1]
+    header_source = [f'p{i}' for i in range(num_source_components)]
+    
+    mesh_files = sorted(glob.glob(os.path.join(data_fd_dir, "*.stl")))
+    new_shape_names = [os.path.basename(f) for f in mesh_files]
+    
+    num_new_shapes = len(mesh_files)
+    num_source_shapes = len(world_point_files) - num_new_shapes
+    
+    source_pca_scores = []
+    for i in range(len(world_point_files)):
+        world_particles = np.loadtxt(world_point_files[i])
+        
+        centered = world_particles.flatten() - source_mean.flatten()
+        scores = centered @ source_eigenvectors
+        source_pca_scores.append(scores)
+    
+    source_pca_df = pd.DataFrame(source_pca_scores, columns=header_source)
+    source_pca_df.insert(0, 'Shape index', np.arange(len(world_point_files)))
+    source_pca_df.insert(1, 'Shape name', shape_names)
+    source_pca_df.to_csv(os.path.join(output_dir, "source_pca_scores.csv"), index=False, float_format='%.6f')
+    print(f"  Saved source_pca_scores.csv for all {len(world_point_files)} shapes")
+    
+    print("\n3. Copying source model eigenvectors and eigenvalues...")
+    shutil.copy(source_eigenvectors_path, os.path.join(output_dir, "source_eigenvectors.csv"))
+    shutil.copy(source_eigenvalues_path, os.path.join(output_dir, "source_eigenvalues.csv"))
+    print("  Copied source_eigenvectors.csv and source_eigenvalues.csv")
+    
+    print("\n4. Creating README.md...")
+    readme_content = f"""# Fixed Domains Output
+
+## Project Description
+This directory contains results from applying fixed domains correspondence to new axolotl limb bud shapes
+using an existing multi-stage incremental shape model. The fixed domains workflow fits new shapes from
+{os.path.basename(data_fd_dir)} to established particle correspondences from the source model.
+
+## Directory Structure
+```
+{os.path.basename(output_dir)}/
+├── FD.swproj                              # ShapeWorks project file
+├── FD_particles/                          # Particle files (*_local.particles, *_world.particles)
+├── meshes/                                 # Mesh files (STL)
+├── pca_scores.csv                         # PCA scores from fixed domains model (all shapes)
+├── source_pca_scores.csv                  # PCA scores using source model eigenvectors (all shapes)
+├── source_eigenvectors.csv                 # Copied from source model
+├── source_eigenvalues.csv                  # Copied from source model
+└── README.md                               # This file
+```
+
+## PCA Files Description
+
+### pca_scores.csv
+PCA component scores computed from the fixed domains model including all shapes (source + new shapes).
+- Number of components: {num_components} (N-1 where N is total number of shapes)
+- Contains all {len(world_point_files)} shapes from the combined model
+
+### source_pca_scores.csv
+PCA scores computed by projecting all shapes onto the source model's shape space.
+- Uses eigenvectors from the source model: {source_eigenvectors_path}
+- Uses eigenvalues from the source model
+- Contains all {len(world_point_files)} shapes (source + new shapes)
+- For source shapes, scores should match the original source model PCA scores (sanity check)
+
+## Source Model Information
+Source model: {source_model_dir}
+- Number of source shapes: {num_source_shapes}
+- Number of components in source model: {num_source_components}
+
+## New Shapes (Fixed Domains)
+The following shapes were processed using fixed domains (indices {num_source_shapes} onwards):
+
+| Shape Index | Shape ID |
+|-------------|----------|
+"""
+    
+    for i, name in enumerate(new_shape_names):
+        readme_content += f"| {num_source_shapes + i} | {name} |\n"
+    
+    with open(os.path.join(output_dir, "README.md"), 'w', encoding='utf-8') as f:
+        f.write(readme_content)
+    print("  Saved README.md")
+    
+    print("\n=== Results saved successfully ===")
+
+
 def main():
     """
     Main function to run the fixed domains workflow
@@ -190,6 +343,7 @@ def main():
     current_project.load(fixed_domains_project_path)
     
     if run_optimization(fixed_domains_project_path):
+        save_results(output_dir, source_model_dir, data_fd_dir)
         if not args.no_launch:
             launch_analysis(fixed_domains_project_path)
         print(f"\nFixed domains workflow completed!")
