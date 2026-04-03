@@ -909,6 +909,7 @@ def setup_project(
     mesh_files,
     transforms=None,
     landmark_files=None,
+    per_shape_landmarks=False,
     optimize_params=None,
     project_name="project.swproj",
     number_domains=1,
@@ -927,6 +928,10 @@ def setup_project(
         landmark_files: Optional list of particle file paths.
                         - If list has 1 file: use directly as initialization
                         - If list has multiple files: compute mean shape from them
+        per_shape_landmarks: If True and landmark_files has same length as mesh_files,
+                            assign each shape its own corresponding landmark file directly
+                            instead of computing the mean. When True, landmark_files length
+                            must match mesh_files length.
         optimize_params: Optional dict of optimization parameters
         project_name: Name of output project file
         number_domains: Number of domains per subject
@@ -1065,8 +1070,25 @@ def setup_project(
         if len(landmark_files[0]) == 1:
             # Single character returned so list likely only contains a single path
             init_particles = landmark_files
+        elif per_shape_landmarks:
+            # Validate: number of landmark files must match number of new shapes
+            if len(landmark_files) != len(mesh_files):
+                raise ValueError(
+                    f"Number of landmark files ({len(landmark_files)}) must match "
+                    f"number of mesh files ({len(mesh_files)}) when per_shape_landmarks=True"
+                )
+            # Copy landmark files to local directory to avoid long absolute paths
+            landmarks_dir = os.path.join(output_dir, "landmark_files/")
+            os.makedirs(landmarks_dir, exist_ok=True)
+            local_landmark_files = []
+            for lm_file in landmark_files:
+                basename = os.path.basename(lm_file)
+                local_path = os.path.join(landmarks_dir, basename)
+                shutil.copyfile(lm_file, local_path)
+                local_landmark_files.append(local_path)
+            init_particles = local_landmark_files
         else:
-            # Full string returned so list likely contains multiple file paths
+            # Compute mean of all landmark files (existing behavior)
             mean_shape = None
             for i, pf in enumerate(landmark_files):
                 particles = np.loadtxt(pf)
@@ -1096,7 +1118,10 @@ def setup_project(
             subject.set_groomed_transforms([transforms[i].flatten()])
         
         if init_particles is not None:
-            rel_particles = sw.utils.get_relative_paths([os.getcwd() + "/" + init_particles], output_dir)[0]
+            if per_shape_landmarks and isinstance(init_particles, list) and i < len(init_particles):
+                rel_particles = sw.utils.get_relative_paths([os.getcwd() + "/" + init_particles[i]], output_dir)[0]
+            else:
+                rel_particles = sw.utils.get_relative_paths([os.getcwd() + "/" + init_particles], output_dir)[0]
             subject.set_local_particle_filenames([rel_particles])
             subject.set_world_particle_filenames([rel_particles])
             subject.set_landmarks_filenames([rel_particles])
@@ -1110,16 +1135,16 @@ def setup_project(
     project = sw.Project()
     project.set_subjects(subjects)
     
+    if existing_optimize_params is not None:
+        parameters = existing_optimize_params
+    else:
+        parameters = sw.Parameters()
+
     if optimize_params is not None:
-
-        if existing_optimize_params is not None:
-            parameters = existing_optimize_params
-        else:
-            parameters = sw.Parameters()
-
         for key, value in optimize_params.items():
             parameters.set(key, sw.Variant([value]))
-        project.set_parameters("optimize", parameters)
+        
+    project.set_parameters("optimize", parameters)
     
     project_file = os.path.join(output_dir, project_name)
     project.save(project_file)
