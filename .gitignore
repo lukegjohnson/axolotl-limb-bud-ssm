@@ -1,8 +1,8 @@
 # Directories to ignore
-Data
 .vs
 __pycache__
-Output
-
-# Files to ignore
-Groomedreference.vtk
+Working*
+Data*
+Output*
+Synthetic*
+Model*

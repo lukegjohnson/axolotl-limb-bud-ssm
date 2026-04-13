@@ -1,0 +1,101 @@
+{
+  "base_shapes": [
+    "AER_Stage_47_FinalMesh",
+    "Cartilage_Stage_47_FinalMesh",
+    "Meis_Hox_Stage_47_FinalMesh",
+    "PI_Stage_47_FinalMesh",
+    "Hoxd10_11_13_time_series_Stage_47_FinalMesh.stl"
+  ],
+  "extend_shapes": {
+    "batch_0": [
+      "AER_Stage_46_FinalMesh",
+      "Cartilage_Stage_46_FinalMesh",
+      "Cartilage2_Stage_46_FinalMesh",
+      "Meis_Hox_Stage_46_FinalMesh",
+      "PI_Stage_46_FinalMesh",
+      "Hoxd10_11_13_time_series_Stage_46_FinalMesh.stl",
+      "Shh_Grem1_Fgf8_time_series_Stage 46_FinalMesh.stl",
+      "Smo1_Gli3_Ptch1_time_series_Stage_46_FinalMesh.stl"
+    ],
+    "batch_1": [
+      "AER_Stage_45-5_FinalMesh",
+      "Cartilage_Stage_45-5_FinalMesh",
+      "Meis_Hox_Stage_45-5_FinalMesh",
+      "PI_Stage_45-5_FinalMesh",
+      "Hoxd10_11_13_time_series_Stage_45-5_FinalMesh.stl",
+      "Shh_Grem1_Fgf8_time_series_Stage 45-5_FinalMesh.stl",
+      "Smo1_Gli3_Ptch1_time_series_Stage_45-5_FinalMesh.stl"
+    ],
+    "batch_2": [
+      "AER_Stage_45_FinalMesh",
+      "Cartilage_Stage_45_FinalMesh",
+      "Cartilage2_Stage_45_FinalMesh",
+      "Meis_Hox_Stage_45_FinalMesh",
+      "PI_Stage_45_FinalMesh",
+      "Hoxd10_11_13_time_series_Stage_45_FinalMesh.stl",
+      "Shh_Grem1_Fgf8_time_series_Stage 45_FinalMesh.stl",
+      "Smo1_Gli3_Ptch1_time_series_Stage_45_FinalMesh.stl"
+    ],
+    "batch_3": [
+      "AER_Stage_44_FinalMesh",
+      "Cartilage_Stage_44_FinalMesh",
+      "Cartilage2_Stage_44_FinalMesh",
+      "Meis_Hox_Stage_44_FinalMesh",
+      "PI_Stage_44_FinalMesh",
+      "Hoxd10_11_13_time_series_Stage_44_FinalMesh.stl",
+      "Shh_Grem1_Fgf8_time_series_Stage 44_FinalMesh.stl",
+      "Smo1_Gli3_Ptch1_time_series_Stage_44_FinalMesh.stl"
+    ]
+  },
+  "group_names": {
+    "base_shapes" : "Stage_47",
+    "extend_shapes" : {
+      "batch_0" : "Stage_46",
+      "batch_1" : "Stage_45-5",
+      "batch_2" : "Stage_45",
+      "batch_3" : "Stage_44"
+    }
+  },
+  "base_optimize_params": {
+    "ending_regularization": 3600,
+    "geodesic_cache_multiplier": 0,
+    "initial_relative_weighting": 0.001,
+    "iterations_per_split": 5000,
+    "multiscale": false,
+    "multiscale_particles": 32,
+    "narrow_band": 4,
+    "normals_strength": 10,
+    "number_of_particles": 512,
+    "optimization_iterations": 2500,
+    "procrustes": false,
+    "procrustes_interval": 10,
+    "procrustes_rotation_translation": true,
+    "procrustes_scaling": false,
+    "relative_weighting": 10,
+    "starting_regularization": 36000,
+    "use_geodesic_distance": false,
+    "use_landmarks": false,
+    "use_normals": 1
+  },
+  "extend_optimize_params": {
+    "ending_regularization": 5000,
+    "geodesic_cache_multiplier": 0,
+    "initial_relative_weighting": 0.001,
+    "iterations_per_split": 1,
+    "multiscale": false,
+    "multiscale_particles": 32,
+    "narrow_band": 4,
+    "normals_strength": 10,
+    "number_of_particles": 512,
+    "optimization_iterations": 2500,
+    "procrustes": false,
+    "procrustes_interval": 10,
+    "procrustes_rotation_translation": true,
+    "procrustes_scaling": false,
+    "relative_weighting": 10,
+    "starting_regularization": 50000,
+    "use_geodesic_distance": false,
+    "use_landmarks": true,
+    "use_normals": 1
+  }
+}
