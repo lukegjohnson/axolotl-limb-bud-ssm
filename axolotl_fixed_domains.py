@@ -336,7 +336,8 @@ def main():
         project_name='FD.swproj',
         existing_project=source_project_path,
         copy_files=True,
-        fixed_domains=True
+        fixed_domains=True,
+        groom_files=mesh_files
     )
     
     current_project = sw.Project()

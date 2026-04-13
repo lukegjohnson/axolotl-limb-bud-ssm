@@ -1126,13 +1126,34 @@ def setup_project(
     for i, seg_file in enumerate(seg_files):
         subject = sw.Subject()
         subject.set_number_of_domains(number_domains)
-        
-        rel_mesh = sw.utils.get_relative_paths([os.getcwd() + "/" + seg_file], output_dir)[0]
-        subject.set_original_filenames([rel_mesh])
+
+        abs_seg = os.path.abspath(os.path.join(os.getcwd(), seg_file))
+
+        if not copy_files:
+            rel_seg = sw.utils.get_relative_paths(abs_seg, output_dir)[0]
+        else:
+            # Copy original file to directory that matches new project name
+            copy_dir = output_dir + project_name.split(".")[0] + "_segmentations/"
+            os.makedirs(copy_dir, exist_ok=True)
+            new_abs_seg = os.path.abspath(os.path.join(copy_dir, os.path.basename(seg_file)))
+            shutil.copyfile(abs_seg, new_abs_seg)
+            rel_seg = sw.utils.get_relative_paths([new_abs_seg], output_dir)[0]
+
+        subject.set_original_filenames([rel_seg])
 
         if groom_files is not None:
             if len(groom_files) == len(seg_files):
-                rel_groomed = sw.utils.get_relative_paths([os.getcwd() + "/" + groom_files[i]], output_dir)[0]
+                abs_groomed = os.path.abspath(os.path.join(os.getcwd(), groom_files[i]))
+                if not copy_files:
+                    rel_groomed = sw.utils.get_relative_paths(abs_groomed, output_dir)[0]
+                else:
+                    # Copy original file to directory that matches new project name
+                    copy_dir = output_dir + project_name.split(".")[0] + "_groomed/"
+                    os.makedirs(copy_dir, exist_ok=True)
+                    new_abs_groomed = os.path.abspath(os.path.join(copy_dir, os.path.basename(groom_files[i])))
+                    shutil.copyfile(abs_groomed, new_abs_groomed)
+                    rel_groomed = sw.utils.get_relative_paths([new_abs_groomed], output_dir)[0]
+
                 subject.set_groomed_filenames([rel_groomed])
             else:
                 # TODO - if only one seg_file is provided then len will count characters
@@ -1150,6 +1171,8 @@ def setup_project(
         if transforms[i] is not None:
             subject.set_groomed_transforms([transforms[i].flatten()])
         
+        # Don't need to worry about relative/absolute paths here as files were 
+        # copied earlier
         if init_particles is not None:
             if per_shape_landmarks and isinstance(init_particles, list) and i < len(init_particles):
                 rel_particles = sw.utils.get_relative_paths([os.getcwd() + "/" + init_particles[i]], output_dir)[0]
