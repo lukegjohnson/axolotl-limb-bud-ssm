@@ -156,6 +156,7 @@ if not os.path.exists(status_directory + '/base_done.txt'):
     spreadsheet_file = local_utils.setup_project(
         output_dir=output_directory,
         seg_files=base_mesh_files,
+        groom_files=base_mesh_files,
         transforms=transforms_list,
         landmark_files=None,
         optimize_params=base_optimize_params,
@@ -217,6 +218,7 @@ if not os.path.exists(status_directory + '/extend_done.txt'):
         spreadsheet_file = local_utils.setup_project(
             output_dir=output_directory,
             seg_files=extend_mesh_files[i],
+            groom_files=extend_mesh_files[i],
             transforms=transforms_list,
             landmark_files=mean_shape_path,
             optimize_params=extend_optimize_params,
@@ -338,7 +340,7 @@ if not os.path.exists(status_directory + '/save_done.txt'):
     # use setup_project to save into portable folder
     local_utils.setup_project(
         output_dir = save_dir,
-        mesh_files = [],
+        seg_files = [],
         project_name = f"{dataset_name}.swproj",
         existing_project = output_directory + "POSTPROCESS.swproj",
         copy_files=True

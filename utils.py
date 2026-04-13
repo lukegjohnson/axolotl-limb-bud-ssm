@@ -1130,7 +1130,7 @@ def setup_project(
         abs_seg = os.path.abspath(os.path.join(os.getcwd(), seg_file))
 
         if not copy_files:
-            rel_seg = sw.utils.get_relative_paths(abs_seg, output_dir)[0]
+            rel_seg = sw.utils.get_relative_paths([abs_seg], output_dir)[0]
         else:
             # Copy original file to directory that matches new project name
             copy_dir = output_dir + project_name.split(".")[0] + "_segmentations/"
@@ -1145,7 +1145,7 @@ def setup_project(
             if len(groom_files) == len(seg_files):
                 abs_groomed = os.path.abspath(os.path.join(os.getcwd(), groom_files[i]))
                 if not copy_files:
-                    rel_groomed = sw.utils.get_relative_paths(abs_groomed, output_dir)[0]
+                    rel_groomed = sw.utils.get_relative_paths([abs_groomed], output_dir)[0]
                 else:
                     # Copy original file to directory that matches new project name
                     copy_dir = output_dir + project_name.split(".")[0] + "_groomed/"
@@ -1291,8 +1291,8 @@ def save_reference_and_mean_meshes(project, group_name=None):
     # Calculate local and world particles files for group
     # TODO this will break if only one subject in the group (world_particles_files[0] will return first character)
     shape_model_dir = os.path.dirname(world_particles_files[0]) + "/"
-    find_mean_shape(shape_model_dir, selected_subject_indices, fileName=f"{group_name}_local_mean_shape.particles", suffix="groomed_local")
-    find_mean_shape(shape_model_dir, selected_subject_indices, fileName=f"{group_name}_world_mean_shape.particles", suffix="groomed_world")
+    find_mean_shape(shape_model_dir, selected_subject_indices, fileName=f"{group_name}_local_mean_shape.particles", suffix="local")
+    find_mean_shape(shape_model_dir, selected_subject_indices, fileName=f"{group_name}_world_mean_shape.particles", suffix="world")
 
     mean_particles = np.loadtxt(shape_model_dir + f"{group_name}_world_mean_shape.particles")
 
