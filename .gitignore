@@ -1,15 +1,8 @@
 # Directories to ignore
-Data*
 .vs
 __pycache__
-Output*
 Working*
-Model*
+Data*
+Output*
 Synthetic*
-
-# Files to ignore
-Groomedreference.vtk
-test_*
-*.cpp
-ParticleNormalEvaluation_README.md
-studio_exports_test
+Model*
