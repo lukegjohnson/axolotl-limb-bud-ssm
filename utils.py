@@ -906,11 +906,14 @@ def find_true_indices(boolean_list):
 
 def setup_project(
     output_dir,
-    mesh_files,
+    seg_files,
+    shape_ids=None,
     transforms=None,
     landmark_files=None,
     per_shape_landmarks=False,
     optimize_params=None,
+    groom_params=None,
+    groom_files=None,
     project_name="project.swproj",
     number_domains=1,
     existing_project=None,
@@ -923,16 +926,19 @@ def setup_project(
     
     Args:
         output_dir: Directory to save project
-        mesh_files: List of new mesh file paths to add
+        seg_files: List of new segmentation file paths to add (may be surface meshes or labelmaps)
+        shape_ids: Optional list of shape ids corresponding to segmentation files
         transforms: Optional list of 4x4 transform matrices (flat) for new meshes
         landmark_files: Optional list of particle file paths.
                         - If list has 1 file: use directly as initialization
                         - If list has multiple files: compute mean shape from them
-        per_shape_landmarks: If True and landmark_files has same length as mesh_files,
+        per_shape_landmarks: If True and landmark_files has same length as seg_files,
                             assign each shape its own corresponding landmark file directly
                             instead of computing the mean. When True, landmark_files length
-                            must match mesh_files length.
+                            must match seg_files length.
         optimize_params: Optional dict of optimization parameters
+        groom_params: Optional dict of groom parameters
+        groom_files: Optional list of groomed segmentation file paths to add
         project_name: Name of output project file
         number_domains: Number of domains per subject
         existing_project: Optional path to existing .swproj to extend
@@ -941,7 +947,7 @@ def setup_project(
             same relative directory structure as the existing project)
         fixed_domains: Whether to designate shapes with existing particle sets as "fixed" 
             domains (particles won't change during optimization).
-        group_name: Optional group designation for newly-added shapes
+        new_group_name: Optional group designation for newly-added shapes
         
     Returns:
         str: Path to saved project file
@@ -953,7 +959,7 @@ def setup_project(
         2. Determine initialization particles:
            - If landmark_files has 1 entry: use it directly
            - If landmark_files has multiple entries: compute mean shape
-        3. Create new subjects from mesh_files:
+        3. Create new subjects from seg_files:
            - Apply corresponding transforms
            - Initialize with mean shape particles
         4. Save project to output_dir/project_name
@@ -963,6 +969,8 @@ def setup_project(
     subjects = []
     
     existing_optimize_params = None
+    existing_groom_params = None
+
     # Handle existing project
     if existing_project is not None:
         existing = sw.Project()
@@ -971,6 +979,7 @@ def setup_project(
         existing_project_dir = os.path.dirname(existing_project)
 
         existing_optimize_params = existing.get_parameters("optimize")
+        existing_groom_params = existing.get_parameters("groom")
 
         # Get number of domains from existing project
         number_domains = existing.get_number_of_domains_per_subject()
@@ -978,6 +987,10 @@ def setup_project(
         for existing_subject in existing_subjects:
             new_subject = sw.Subject()
             new_subject.set_number_of_domains(number_domains)
+
+            shape_id = existing_subject.get_display_name()
+            if shape_id:
+                new_subject.set_display_name(shape_id)
             
             orig_file = existing_subject.get_original_filenames()[0]
             if orig_file:
@@ -1014,6 +1027,10 @@ def setup_project(
             groomed_transforms = existing_subject.get_groomed_transforms()
             if groomed_transforms:
                 new_subject.set_groomed_transforms(groomed_transforms)
+
+            procrustes_transforms = existing_subject.get_procrustes_transforms()
+            if procrustes_transforms:
+                new_subject.set_procrustes_transforms(procrustes_transforms)
             
             local_particles = existing_subject.get_local_particle_filenames()[0]
             if local_particles:
@@ -1072,10 +1089,10 @@ def setup_project(
             init_particles = landmark_files
         elif per_shape_landmarks:
             # Validate: number of landmark files must match number of new shapes
-            if len(landmark_files) != len(mesh_files):
+            if len(landmark_files) != len(seg_files):
                 raise ValueError(
                     f"Number of landmark files ({len(landmark_files)}) must match "
-                    f"number of mesh files ({len(mesh_files)}) when per_shape_landmarks=True"
+                    f"number of segmentation files ({len(seg_files)}) when per_shape_landmarks=True"
                 )
             # Copy landmark files to local directory to avoid long absolute paths
             landmarks_dir = os.path.join(output_dir, "landmark_files/")
@@ -1102,17 +1119,33 @@ def setup_project(
             np.savetxt(temp_mean_path, mean_shape)
             init_particles = temp_mean_path
     
-    # Create new subjects for mesh_files
+    # Create new subjects for seg_files
     if transforms is None:
-        transforms = [None] * len(mesh_files)
+        transforms = [None] * len(seg_files)
     
-    for i, mesh_file in enumerate(mesh_files):
+    for i, seg_file in enumerate(seg_files):
         subject = sw.Subject()
         subject.set_number_of_domains(number_domains)
         
-        rel_mesh = sw.utils.get_relative_paths([os.getcwd() + "/" + mesh_file], output_dir)[0]
+        rel_mesh = sw.utils.get_relative_paths([os.getcwd() + "/" + seg_file], output_dir)[0]
         subject.set_original_filenames([rel_mesh])
-        subject.set_groomed_filenames([rel_mesh])
+
+        if groom_files is not None:
+            if len(groom_files) == len(seg_files):
+                rel_groomed = sw.utils.get_relative_paths([os.getcwd() + "/" + groom_files[i]], output_dir)[0]
+                subject.set_groomed_filenames([rel_groomed])
+            else:
+                # TODO - if only one seg_file is provided then len will count characters
+                # Handle this!
+                raise(IndexError("Lists of new segmentation files and groomed files should be the same length."))
+
+        if shape_ids is not None:
+            if len(shape_ids) == len(seg_files):
+                subject.set_display_name(shape_ids[i])
+            else:
+                # TODO - if only one seg_file is provided then len will count characters
+                # Handle this!
+                raise(IndexError("Lists of new segmentation files and shape ids should be the same length."))
         
         if transforms[i] is not None:
             subject.set_groomed_transforms([transforms[i].flatten()])
@@ -1134,7 +1167,23 @@ def setup_project(
     # Create and save project
     project = sw.Project()
     project.set_subjects(subjects)
+
+    # Copy and overwrite groom parameters
+    if existing_groom_params is not None:
+        parameters = existing_groom_params
+    else:
+        parameters = sw.Parameters()
+
+    if groom_params is not None:
+        for key, value in groom_params.items():
+            try:
+                parameters.set(key, value)
+            except TypeError:
+                parameters.set(key, sw.Variant([value]))
+        
+    project.set_parameters("groom", parameters)
     
+    # Copy and overwrite optimization parameters
     if existing_optimize_params is not None:
         parameters = existing_optimize_params
     else:
@@ -1202,17 +1251,13 @@ def save_reference_and_mean_meshes(project, group_name=None):
     subjects = project.get_subjects()
     project_directory = os.path.abspath(project.get_project_path())
 
-    meshes = []
     selected_subject_indices = []
-    local_particles_files = []
+    world_particles_files = []
 
     for i, subject in enumerate(subjects):
         if group_name is None or subject.get_group_value("ids") == group_name:
 
-            # Load original mesh file
-            mesh_file = subject.get_original_filenames()[0]
-            meshes.append(sw.Mesh(os.path.join(project_directory, mesh_file)))
-            local_particles_files.append(project_directory + "/" + subject.get_local_particle_filenames()[0])
+            world_particles_files.append(project_directory + "/" + subject.get_world_particle_filenames()[0])
 
             selected_subject_indices.append(i)
 
@@ -1221,36 +1266,32 @@ def save_reference_and_mean_meshes(project, group_name=None):
         group_name = "overall"
 
     # Calculate local and world particles files for group
-    # TODO this will break if only one subject in the group (local_particles_files[0] will return first character)
-    shape_model_dir = os.path.dirname(local_particles_files[0]) + "/"
-    find_mean_shape(shape_model_dir, selected_subject_indices, fileName=f"{group_name}_local_mean_shape.particles")
-    find_mean_shape_world(shape_model_dir, selected_subject_indices, fileName=f"{group_name}_world_mean_shape.particles")
+    # TODO this will break if only one subject in the group (world_particles_files[0] will return first character)
+    shape_model_dir = os.path.dirname(world_particles_files[0]) + "/"
+    find_mean_shape(shape_model_dir, selected_subject_indices, fileName=f"{group_name}_local_mean_shape.particles", suffix="groomed_local")
+    find_mean_shape(shape_model_dir, selected_subject_indices, fileName=f"{group_name}_world_mean_shape.particles", suffix="groomed_world")
 
-    mean_particles = np.loadtxt(shape_model_dir + f"{group_name}_local_mean_shape.particles")
+    mean_particles = np.loadtxt(shape_model_dir + f"{group_name}_world_mean_shape.particles")
 
     # Find reference mesh and calculate morph for mean mesh
-    #j = sw.find_reference_mesh_index(meshes)
-    #j = find_closest_shape_alt(shape_model_dir + f"{group_name}_local_mean_shape.particles", local_particles_files)
-    #j = find_best_quality_morph(meshes, local_particles_files, mean_particles)
-    j = compute_median_shape(local_particles_files)
-    #j = find_median_morph(meshes, local_particles_files, mean_particles)
-    #j = find_closest_shape_with_rigid_registration(shape_model_dir + f"{group_name}_local_mean_shape.particles", local_particles_files)
+    j = compute_median_shape(world_particles_files)
     ref_index = selected_subject_indices[j]
 
-    reference_mesh = sw.Mesh(os.path.join(project_directory, subjects[ref_index].get_original_filenames()[0]))
-    reference_particles_file = os.path.join(project_directory, subjects[ref_index].get_local_particle_filenames()[0])
-    reference_particles = np.loadtxt(reference_particles_file)
+    reference_mesh_groomed = sw.Mesh(os.path.join(project_directory, subjects[ref_index].get_groomed_filenames()[0]))
+
+    reference_particles_file_local = os.path.join(project_directory, subjects[ref_index].get_local_particle_filenames()[0])
+    reference_particles_local = np.loadtxt(reference_particles_file_local)
 
     # Warp mesh to same particles (to add vertices at particle locations) and to mean particles
     # to create mean warped mesh.
     warper = sw.MeshWarper()
 
-    warper.generateWarp(reference_mesh, reference_particles)
+    warper.generateWarp(reference_mesh_groomed, reference_particles_local)
 
-    reference_mesh_added_vertices = warper.buildMesh(reference_particles)
+    reference_mesh_added_vertices = warper.buildMesh(reference_particles_local)
     mean_mesh = warper.buildMesh(mean_particles)
 
-    reference_mesh_added_vertices.copy().write(project_directory + f"/{group_name}_reference_{ref_index}.stl")
+    reference_mesh_added_vertices.copy().write(project_directory + f"/reference_mesh_{ref_index}.stl")
     mean_mesh.copy().write(project_directory + f"/{group_name}_mean.stl")
 
 

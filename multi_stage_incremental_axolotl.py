@@ -155,7 +155,7 @@ if not os.path.exists(status_directory + '/base_done.txt'):
     transforms_list = [base_mesh_transforms[i].flatten() for i in range(len(base_mesh_files))]
     spreadsheet_file = local_utils.setup_project(
         output_dir=output_directory,
-        mesh_files=base_mesh_files,
+        seg_files=base_mesh_files,
         transforms=transforms_list,
         landmark_files=None,
         optimize_params=base_optimize_params,
@@ -216,7 +216,7 @@ if not os.path.exists(status_directory + '/extend_done.txt'):
         transforms_list = [extend_mesh_transforms[i][k].flatten() for k in range(len(extend_mesh_files[i]))]
         spreadsheet_file = local_utils.setup_project(
             output_dir=output_directory,
-            mesh_files=extend_mesh_files[i],
+            seg_files=extend_mesh_files[i],
             transforms=transforms_list,
             landmark_files=mean_shape_path,
             optimize_params=extend_optimize_params,
