@@ -1,8 +1,15 @@
-# Directories to ignore
+# Directories to ignore everywhere
 .vs
 __pycache__
 Working*
-Data*
 Output*
 Synthetic*
 Model*
+Images*
+
+# Directories to ignore only in the repository base
+/Data*
+
+# Files to ignore only in the repository base
+/multi_stage_incremental_axolotl_params.json
+/Data.zip
