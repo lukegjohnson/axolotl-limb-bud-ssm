@@ -260,6 +260,12 @@ Synthetic_YYYYMMDD_HHMM/
 
 ---
 
+## Technical documentation
+
+`Docs/` contains developer-facing notes on the algorithms behind each script and why they are configured the way they are:
+
+- [`Docs/multi_stage_incremental_axolotl.py` notes](Docs/multi_stage_incremental_axolotl.md) - why particle correspondence is the hard part of an SSM, and how the three strategies in the main pipeline (entropy-based splitting, incremental optimization, flipped-particle removal) address it.
+
 ## Additional Resources
 
 - [ShapeWorks Documentation](https://sciinstitute.github.io/ShapeWorks/latest/)
