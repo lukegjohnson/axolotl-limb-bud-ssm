@@ -139,6 +139,8 @@ Synthetic shapes generated from the source model (via `generate_synthetic_shapes
 
 This is the primary validation path for the fixed domains workflow: if projected scores match ground truths closely (within reconstruction error), the pipeline successfully recovered known correspondence on new shapes. If they diverge systematically, there is a correspondence problem in the optimization (typically surface matching failures or stage mis-matching).
 
+> **Note**: don't worry too much about small numbers of mismatched scores. If the training shapes aren't exactly normally distributed, then the synthetic shape generation may select PC scores that don't represent "real" limb buds and aren't close to a growth stage reference. This can often be seen if more than 2 synthetic PCs are large (more than about $\pm$ 2s.d.). 
+
 ### 4.5 How projection works
 
 The projection itself is computed at `:219-237`:
